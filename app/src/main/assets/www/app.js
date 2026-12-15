@@ -35,7 +35,7 @@
             extra: true,
             extraLabel: 'Deep link (optional)',
             extraPlaceholder: 'Leave blank to just open the app',
-            extraHelp: 'A link the app understands. If it cannot open the link, Wake Hub opens the app normally.'
+            extraHelp: 'A link the app understands. If it cannot open the link, Wake Hub tries the app itself, then a plain package launch.'
         },
         tasker: {
             valueLabel: 'Tasker task name',
@@ -144,7 +144,7 @@
         var installedApps = { gitsync: true, telegram: true, tasker: false };
         var pv = {
             preview: true,
-            version: '0.1.0',
+            version: '0.1.1',
             tokenSet: true,
             tokenHint: '••••7kQ2',
             botUsername: 'wake_hub_demo_bot',
@@ -192,16 +192,8 @@
                     t.ready = pv.permissions.notifications;
                     t.readiness = t.ready ? 'Ready' : 'Notifications off';
                 } else if (t.type === 'open') {
-                    if (!readyInstalled(t.value)) {
-                        t.ready = false;
-                        t.readiness = 'Not installed';
-                    } else if (!pv.permissions.overlay) {
-                        t.ready = false;
-                        t.readiness = 'Needs overlay';
-                    } else {
-                        t.ready = true;
-                        t.readiness = 'Installed';
-                    }
+                    t.ready = true;
+                    t.readiness = readyInstalled(t.value) ? 'Installed' : 'Will try to open';
                     if (t.enabled && !pv.permissions.overlay) needsOverlay = true;
                 } else if (t.type === 'gitsync') {
                     t.ready = installedApps.gitsync;
@@ -232,12 +224,18 @@
                 if (t.type === 'notify') return 'Allow notifications first.';
                 if (t.type === 'tasker') return 'Tasker is not installed.';
                 if (t.type === 'gitsync') return 'GitSync is not installed.';
-                if (t.type === 'open') return 'App is not installed, or it has no screen to open.';
+                if (t.type === 'open') {
+                    return pv.permissions.overlay
+                        ? 'Could not open. No screen in that app accepted the request.'
+                        : 'Could not open. Allow "Display over other apps" for Wake Hub.';
+                }
                 return 'Could not run.';
             }
             if (t.type === 'notify') return 'Notification shown.';
             if (t.type === 'gitsync') return 'Sync request sent to GitSync.';
-            if (t.type === 'open') return 'Opened ' + t.name + '.';
+            if (t.type === 'open') return t.extra
+                ? 'Working. Opened with the deep link.'
+                : 'Working. Opened with the launch intent.';
             if (t.type === 'tasker') return 'Sent task "' + t.value + '" to Tasker.';
             return 'Broadcast sent.';
         }

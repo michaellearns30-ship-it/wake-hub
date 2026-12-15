@@ -9,14 +9,22 @@
     <uses-permission android:name="android.permission.RECEIVE_BOOT_COMPLETED" />
     <uses-permission android:name="android.permission.REQUEST_IGNORE_BATTERY_OPTIMIZATIONS" />
     <uses-permission android:name="android.permission.SYSTEM_ALERT_WINDOW" />
+    <!-- Personal sideload app, not Play Store. This lets Wake Hub see and open
+         any app on the phone for an "Open an app" target. -->
+    <uses-permission android:name="android.permission.QUERY_ALL_PACKAGES" />
     <uses-permission android:name="net.dinglisch.android.tasker.PERMISSION_RUN_TASKS" />
 
-    <!-- See launcher apps so any app can be picked as an "Open app" target.
-         GitSync and Tasker are named because Wake Hub checks and wakes them directly. -->
+    <!-- See launcher apps and deep-link screens so any app can be opened by
+         an "Open an app" target. GitSync and Tasker are named because Wake Hub
+         checks and wakes them directly. -->
     <queries>
         <intent>
             <action android:name="android.intent.action.MAIN" />
             <category android:name="android.intent.category.LAUNCHER" />
+        </intent>
+        <intent>
+            <action android:name="android.intent.action.VIEW" />
+            <category android:name="android.intent.category.BROWSABLE" />
         </intent>
         <package android:name="com.viscouspot.gitsync" />
         <package android:name="net.dinglisch.android.taskerm" />

@@ -10,6 +10,7 @@ import android.content.pm.ResolveInfo;
 import android.net.Uri;
 import android.os.Build;
 
+import com.buffy.wakehub.core.OpenPlan;
 import com.buffy.wakehub.core.Target;
 
 import org.json.JSONArray;
@@ -210,23 +211,44 @@ public final class WakeRunner {
         return new Result(t, true, "Notification shown.");
     }
 
-    private static Result openApp(Context c, Target t, String source) throws Exception {
-        Intent launch = c.getPackageManager().getLaunchIntentForPackage(t.value);
-        if (launch == null) {
-            return new Result(t, false, "App is not installed, or it has no screen to open.");
+    private static Result openApp(Context c, Target t, String source) {
+        // Do not trust a package check before launching. Android can hide other
+        // apps from us, so we just try, in order, and report what happened.
+        Intent launch = null;
+        try {
+            launch = c.getPackageManager().getLaunchIntentForPackage(t.value);
+        } catch (Exception ignored) {
+            // No launch intent is fine; the generic package intent can still work.
         }
-        if (!SOURCE_BUTTON.equals(source) && !Phone.overlayAllowed(c)) {
-            return new Result(t, false, "Allow \"Display over other apps\" so Wake Hub can open apps in the background.");
+        final Intent launchIntent = launch;
+        final String pkg = t.value;
+        final String deepLink = t.extra;
+        OpenPlan.Outcome outcome = OpenPlan.run(pkg, deepLink, launchIntent != null, step -> {
+            Intent intent;
+            switch (step.kind) {
+                case OpenPlan.STEP_DEEP_LINK:
+                    intent = new Intent(Intent.ACTION_VIEW, Uri.parse(deepLink));
+                    intent.setPackage(pkg);
+                    break;
+                case OpenPlan.STEP_LAUNCH_INTENT:
+                    if (launchIntent == null) throw new IllegalStateException("No launch intent");
+                    intent = new Intent(launchIntent);
+                    break;
+                case OpenPlan.STEP_PACKAGE_INTENT:
+                default:
+                    intent = new Intent(Intent.ACTION_MAIN);
+                    intent.addCategory(Intent.CATEGORY_LAUNCHER);
+                    intent.setPackage(pkg);
+                    break;
+            }
+            intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK | Intent.FLAG_ACTIVITY_RESET_TASK_IF_NEEDED);
+            c.startActivity(intent);
+        });
+        if (outcome.ok) {
+            return new Result(t, true, OpenPlan.successText(outcome.step));
         }
-        Intent intent = launch;
-        if (!t.extra.isEmpty()) {
-            Intent deep = new Intent(Intent.ACTION_VIEW, Uri.parse(t.extra));
-            deep.setPackage(t.value);
-            if (deep.resolveActivity(c.getPackageManager()) != null) intent = deep;
-        }
-        intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK | Intent.FLAG_ACTIVITY_RESET_TASK_IF_NEEDED);
-        c.startActivity(intent);
-        return new Result(t, true, "Opened " + t.name + ".");
+        boolean background = !SOURCE_BUTTON.equals(source);
+        return new Result(t, false, OpenPlan.failureText(outcome.detail, background, Phone.overlayAllowed(c)));
     }
 
     private static Result pokeGitSync(Context c, Target t) {

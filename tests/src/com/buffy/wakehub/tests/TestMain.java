@@ -2,6 +2,7 @@ package com.buffy.wakehub.tests;
 
 import com.buffy.wakehub.core.BotEngine;
 import com.buffy.wakehub.core.Command;
+import com.buffy.wakehub.core.OpenPlan;
 import com.buffy.wakehub.core.Target;
 import com.buffy.wakehub.core.TelegramClient;
 
@@ -17,6 +18,9 @@ import java.io.InputStream;
 import java.io.OutputStream;
 import java.net.InetSocketAddress;
 import java.nio.charset.StandardCharsets;
+import java.nio.file.Files;
+import java.nio.file.Path;
+import java.nio.file.Paths;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.concurrent.atomic.AtomicReference;
@@ -35,6 +39,9 @@ public final class TestMain {
         run("telegram token shape", TestMain::telegramTokenShape);
         run("telegram client against fake server", TestMain::telegramClient);
         run("telegram client errors", TestMain::telegramErrors);
+        run("open app launch order", TestMain::openLaunchOrder);
+        run("open app error text", TestMain::openErrorText);
+        run("manifest app visibility", TestMain::manifestVisibility);
 
         System.out.println();
         System.out.println(passed + " passed, " + failed + " failed");
@@ -247,6 +254,125 @@ public final class TestMain {
         eq(second.linked, 333L, "wake one can pair");
         eq(second.lastFilter, "GitSync", "wake one pairing filter preserved");
         ok(pairedOne != null && pairedOne.startsWith("Linked this chat."), "wake one pairing reply");
+    }
+
+    /** Stand-in for Android's ActivityNotFoundException, which the core cannot import. */
+    private static final class ActivityNotFoundException extends Exception {
+        ActivityNotFoundException() {
+            super("No Activity found to handle Intent");
+        }
+    }
+
+    private static final class FakeStarter implements OpenPlan.Starter {
+        final List<Integer> tried = new ArrayList<>();
+        final int failsThrough; // every step with kind <= this value throws
+
+        FakeStarter(int failsThrough) {
+            this.failsThrough = failsThrough;
+        }
+
+        @Override
+        public void start(OpenPlan.Step step) throws Exception {
+            tried.add(step.kind);
+            if (step.kind <= failsThrough) throw new ActivityNotFoundException();
+        }
+    }
+
+    private static void openLaunchOrder() {
+        // No deep link: launch intent, then the generic package intent.
+        List<OpenPlan.Step> plain = OpenPlan.steps("org.telegram.messenger", "", true);
+        eq(plain.size(), 2, "two steps without a deep link");
+        eq(plain.get(0).kind, OpenPlan.STEP_LAUNCH_INTENT, "launch intent first");
+        eq(plain.get(1).kind, OpenPlan.STEP_PACKAGE_INTENT, "package intent last");
+
+        // Deep link set: deep link, then launch intent, then package intent.
+        List<OpenPlan.Step> full = OpenPlan.steps("org.telegram.messenger", "tg://openmessage", true);
+        eq(full.size(), 3, "three steps with a deep link");
+        eq(full.get(0).kind, OpenPlan.STEP_DEEP_LINK, "deep link first");
+        eq(full.get(1).kind, OpenPlan.STEP_LAUNCH_INTENT, "launch intent second");
+        eq(full.get(2).kind, OpenPlan.STEP_PACKAGE_INTENT, "package intent third");
+
+        // No launch intent from Android (visibility check returned null):
+        // still try the generic intent with the package name.
+        List<OpenPlan.Step> hidden = OpenPlan.steps("org.telegram.messenger", "", false);
+        eq(hidden.size(), 1, "one step when launch intent is missing");
+        eq(hidden.get(0).kind, OpenPlan.STEP_PACKAGE_INTENT, "package intent still tried");
+
+        // No package: nothing to try.
+        eq(OpenPlan.steps("", "", true).size(), 0, "no package, no steps");
+        eq(OpenPlan.steps("", "tg://openmessage", true).size(), 1, "deep link only without package");
+
+        // First working step wins and is reported.
+        FakeStarter deepOk = new FakeStarter(-1);
+        OpenPlan.Outcome a = OpenPlan.run("org.telegram.messenger", "tg://openmessage", true, deepOk);
+        ok(a.ok, "deep link works");
+        eq(a.step.kind, OpenPlan.STEP_DEEP_LINK, "deep link reported");
+        eq(deepOk.tried.size(), 1, "stops after the first working step");
+        ok(OpenPlan.successText(a.step).contains("Working"), "success says Working");
+        ok(OpenPlan.successText(a.step).contains("deep link"), "success names the deep link");
+
+        // Deep link fails: launch intent is tried and wins.
+        FakeStarter deepFails = new FakeStarter(OpenPlan.STEP_DEEP_LINK);
+        OpenPlan.Outcome dl = OpenPlan.run("org.telegram.messenger", "tg://openmessage", true, deepFails);
+        ok(dl.ok, "launch intent works after deep link fails");
+        eq(dl.step.kind, OpenPlan.STEP_LAUNCH_INTENT, "launch intent reported");
+        eq(deepFails.tried.toString(), "[0, 1]", "tried deep link then launch intent");
+        ok(OpenPlan.successText(dl.step).contains("launch intent"), "success names the launch intent");
+
+        // Deep link and launch intent fail: package intent wins.
+        FakeStarter launchFails = new FakeStarter(OpenPlan.STEP_LAUNCH_INTENT);
+        OpenPlan.Outcome li = OpenPlan.run("org.telegram.messenger", "tg://openmessage", true, launchFails);
+        ok(li.ok, "package intent works");
+        eq(li.step.kind, OpenPlan.STEP_PACKAGE_INTENT, "package intent reported");
+        eq(launchFails.tried.toString(), "[0, 1, 2]", "tried all three in order");
+        ok(OpenPlan.successText(li.step).contains("package intent"), "success names the package intent");
+
+        // Only the generic package intent exists and it works.
+        FakeStarter onlyGeneric = new FakeStarter(-1);
+        OpenPlan.Outcome og = OpenPlan.run("org.telegram.messenger", "", false, onlyGeneric);
+        ok(og.ok, "generic intent alone works");
+        eq(onlyGeneric.tried.toString(), "[2]", "only the package intent tried");
+    }
+
+    private static void openErrorText() {
+        // Every step fails with ActivityNotFoundException.
+        FakeStarter allFail = new FakeStarter(OpenPlan.STEP_PACKAGE_INTENT);
+        OpenPlan.Outcome out = OpenPlan.run("org.telegram.messenger", "", true, allFail);
+        ok(!out.ok, "all steps fail");
+        eq(allFail.tried.toString(), "[1, 2]", "both launch steps tried");
+        ok(out.detail.contains("No screen in that app accepted the request."), "plain launch error");
+        ok(!out.detail.toLowerCase().contains("not installed"), "never says not installed");
+
+        eq(OpenPlan.failureText("No screen in that app accepted the request.", false, false),
+                "Could not open. No screen in that app accepted the request.", "button failure text");
+        eq(OpenPlan.failureText("No screen in that app accepted the request.", true, true),
+                "Could not open. No screen in that app accepted the request.", "background with overlay");
+        eq(OpenPlan.failureText("No screen in that app accepted the request.", true, false),
+                "Could not open. Allow \"Display over other apps\" for Wake Hub.", "background without overlay");
+        eq(OpenPlan.plainError(new SecurityException("Permission Denial")),
+                "Android blocked the launch.", "security error text");
+        eq(OpenPlan.plainError(new RuntimeException()), "Android did not start the app.", "empty error text");
+        ok(OpenPlan.failureText("", false, false).startsWith("Could not open."), "blank detail still says could not open");
+
+        // The old message must not come back.
+        ok(!OpenPlan.failureText("x", true, false).toLowerCase().contains("not installed"), "no not installed text");
+    }
+
+    private static void manifestVisibility() throws Exception {
+        String root = System.getProperty("wakehub.root", ".");
+        Path manifest = Paths.get(root, "app", "src", "main", "AndroidManifest.xml");
+        String x = new String(Files.readAllBytes(manifest), StandardCharsets.UTF_8);
+        ok(x.contains("android.permission.QUERY_ALL_PACKAGES"), "QUERY_ALL_PACKAGES declared");
+        int q = x.indexOf("<queries>");
+        int qe = x.indexOf("</queries>");
+        ok(q >= 0 && qe > q, "queries block present");
+        String queries = x.substring(q, qe);
+        ok(queries.contains("android.intent.action.MAIN"), "launch query action");
+        ok(queries.contains("android.intent.category.LAUNCHER"), "launch query category");
+        ok(queries.contains("android.intent.action.VIEW"), "deep link query action");
+        ok(queries.contains("org.telegram.messenger"), "Telegram package query kept");
+        // The permission must be outside the queries block.
+        ok(x.indexOf("android.permission.QUERY_ALL_PACKAGES") < q, "permission is a uses-permission");
     }
 
     private static void telegramTokenShape() {

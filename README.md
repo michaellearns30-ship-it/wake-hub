@@ -4,7 +4,9 @@ One Telegram text wakes a list of apps and tools on one Android phone.
 
 Wake Hub is one small Android app. It talks to your own Telegram bot, keeps the list on the phone, and runs the list when you text `wake all`. There is no server of ours, no subscription, and no new account.
 
-**Download:** [wake-hub-v0.1.0.apk](https://github.com/michaellearns30-ship-it/wake-hub/releases/download/v0.1.0/wake-hub-v0.1.0.apk)
+**Download:** [wake-hub-v0.1.1.apk](https://github.com/michaellearns30-ship-it/wake-hub/releases/download/v0.1.1/wake-hub-v0.1.1.apk)
+
+v0.1.1 fixes **Open an app**. Wake Hub no longer checks first if the app is installed. It tries the deep link, then the app launch intent, then a plain intent with the package name. The first one that works wins, and the reply says which one worked. If all fail, the reply says `Could not open` with the reason. Manifest visibility for other apps is now declared. Bump: version name 0.1.1, version code 2.
 
 ## What it does
 
@@ -70,7 +72,7 @@ Tap **+ Add** on the main screen.
 | Type | What to enter |
 | --- | --- |
 | **Phone notification** | The notification text. The target name is the title. |
-| **Open an app** | The app package, for example `org.telegram.messenger`. A deep link is optional. |
+| **Open an app** | The app package, for example `org.telegram.messenger`. A deep link is optional. Wake Hub tries the deep link first, then the normal launch, then a plain launch by package name. The reply reports which one worked. |
 | **GitSync sync** | Repo number (blank for the default repo) and an optional commit message. |
 | **Run a Tasker task** | The exact task name. In Tasker, turn on **Preferences > Misc > Allow External Access**. |
 | **Send an Android broadcast** | The action name, and an optional package to limit it to one app. |
@@ -82,24 +84,27 @@ Tap a target to edit it. Use the switch to keep a target in the list but skip it
 Do these once after you connect Telegram:
 
 - **Notifications:** allow them. The wake notification and the listener notice need this.
-- **Display over other apps:** allow it. This lets a Telegram wake open an app while Wake Hub is in the background.
+- **Display over other apps:** allow it. On some phones Android needs it to open an app while Wake Hub is in the background. If Wake Hub cannot open an app from Telegram, the reply says `Could not open. Allow "Display over other apps" for Wake Hub.`
 - **Battery:** set Wake Hub to unrestricted. On OxygenOS, open **Settings > Apps > Wake Hub > Battery** and allow background activity. If your version has **Auto-launch**, turn it on too.
 
 The app shows an **Allow** button for each setting it still needs.
 
 ## What is tested
 
-- 8 core tests pass: command parsing, target checks, list JSON, target selection, chat linking, token shape, Telegram client against a fake server, and Telegram error handling.
-- 42 browser UI checks pass at 360, 390, and 412 px wide: Wake all, add, edit, delete, switches, token checks, setup, reliability, and no horizontal overflow.
-- On an Android 15 emulator: the APK installs and opens; Wake all posts a real notification; an **Open an app** target opened Android Settings; the overlay and battery buttons open the correct Android screens; a fake token starts the foreground listener and shows a clear "Telegram rejected the bot token" message.
-- The APK is signed and `apksigner verify` passes.
+- 11 core tests pass: command parsing, target checks, list JSON, target selection, chat linking, token shape, Telegram client against a fake server, Telegram error handling, open-app launch order, open-app error text, and manifest app visibility.
+- Open-app launch order is tested with a fake starter: deep link, then launch intent, then package intent. The first step that works wins. When Android gives no launch intent, the package intent is still tried. Error text says `Could not open` and never says `not installed`.
+- Manifest test checks `QUERY_ALL_PACKAGES` and the `<queries>` block for launch and deep-link intents.
+- 42 browser UI checks pass at 360, 390, and 412 px wide (from v0.1.0; the v0.1.1 page edit is checked for syntax only).
+- On an Android 15 emulator (v0.1.0): the APK installs and opens; Wake all posts a real notification; an **Open an app** target opened Android Settings; the overlay and battery buttons open the correct Android screens; a fake token starts the foreground listener and shows a clear "Telegram rejected the bot token" message.
+- The v0.1.1 APK is signed and `apksigner verify` passes.
 
 ## What is not tested
 
 - A real OnePlus 12. All device tests used an Android 15 emulator.
-- A real Telegram bot and a real text. No real bot token was used.
-- A real GitSync sync and a real Tasker task. Neither app was installed on the emulator.
-- Opening an app from a real Telegram wake while Wake Hub is in the background. Opening from the button was tested.
+- Opening Telegram from a real Telegram wake on the OnePlus 12 with v0.1.1. This is the fix Mike must check on his phone.
+- A real Telegram bot and a real text (v0.1.0 was checked by Mike on his phone: notification, GitSync and Tasker worked).
+- A real GitSync sync and a real Tasker task in the emulator. Neither app was installed on the emulator.
+- Opening an app from a real Telegram wake while Wake Hub is in the background on a real phone. Opening from the button was tested on the emulator.
 - Delivery with the screen off for hours, and OxygenOS battery management.
 - Any phone other than Android.
 
@@ -113,7 +118,7 @@ export ANDROID_HOME=/path/to/android-sdk
 bash build.sh
 ```
 
-The script writes `dist/wake-hub-v0.1.0.apk`. Without signing files it writes an unsigned APK for a compile check. The signing key and passwords are kept in a private repo, not in this one. `signing/` is ignored.
+The script writes `dist/wake-hub-v0.1.1.apk`. Without signing files it writes an unsigned APK for a compile check. The signing key and passwords are kept in a private repo, not in this one. `signing/` is ignored.
 
 Run the core tests:
 

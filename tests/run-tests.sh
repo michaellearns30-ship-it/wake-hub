@@ -19,4 +19,4 @@ mkdir -p "$BUILD"
   -cp "$JSON_JAR" -d "$BUILD" \
   "$ROOT"/app/src/main/java/com/buffy/wakehub/core/*.java \
   "$HERE"/src/com/buffy/wakehub/tests/*.java
-"$JAVA_HOME/bin/java" -cp "$BUILD:$JSON_JAR" com.buffy.wakehub.tests.TestMain
+"$JAVA_HOME/bin/java" -Dwakehub.root="$ROOT" -cp "$BUILD:$JSON_JAR" com.buffy.wakehub.tests.TestMain

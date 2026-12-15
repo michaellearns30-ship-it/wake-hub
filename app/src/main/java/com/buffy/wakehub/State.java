@@ -80,16 +80,10 @@ public final class State {
                         readiness = ready ? "Ready" : "Notifications off";
                         break;
                     case Target.TYPE_OPEN:
-                        if (!Phone.packageInstalled(app, t.value)) {
-                            ready = false;
-                            readiness = "Not installed";
-                        } else if (!allowOverlay) {
-                            ready = false;
-                            readiness = "Needs overlay";
-                        } else {
-                            ready = true;
-                            readiness = "Installed";
-                        }
+                        // Wake Hub always tries to open the app. The package check
+                        // is only a label; Android can hide other apps from us.
+                        ready = true;
+                        readiness = Phone.packageInstalled(app, t.value) ? "Installed" : "Will try to open";
                         break;
                     case Target.TYPE_GITSYNC:
                         ready = Phone.packageInstalled(app, Phone.GITSYNC_PACKAGE);
