@@ -842,6 +842,7 @@ h1 .accent {
 
 .target {
     display: flex;
+    flex-wrap: wrap;
     align-items: center;
     gap: 4px;
     padding: 7px 8px 7px 8px;
@@ -977,6 +978,77 @@ h1 .accent {
 
 .target.is-off .type-tile {
     filter: saturate(0.3);
+}
+
+.target-tail {
+    flex: none;
+    display: flex;
+    align-items: center;
+    gap: 1px;
+}
+
+.check-mini {
+    flex: none;
+    min-height: 36px;
+    padding: 0 9px;
+    border-radius: 11px;
+    border: 1px solid var(--line-strong);
+    background: rgba(245, 240, 228, 0.04);
+    color: var(--cream);
+    font-size: 11.5px;
+    font-weight: 650;
+    cursor: pointer;
+}
+
+.check-mini:active {
+    background: rgba(245, 240, 228, 0.1);
+}
+
+.check-block {
+    display: flex;
+    flex-direction: column;
+    align-items: flex-start;
+    gap: 8px;
+    margin: -4px 0 14px;
+}
+
+.check-result {
+    width: 100%;
+    padding: 11px 12px;
+    border-radius: 14px;
+    background: var(--field);
+    border: 1px solid var(--line);
+}
+
+.check-result strong {
+    display: block;
+    margin-bottom: 6px;
+    font-size: 11px;
+    font-weight: 700;
+    letter-spacing: 0.1em;
+    text-transform: uppercase;
+    color: var(--muted);
+}
+
+.check-lines {
+    list-style: none;
+    margin: 0;
+    padding: 0;
+    display: flex;
+    flex-direction: column;
+    gap: 4px;
+}
+
+.check-lines li {
+    font-size: 12px;
+    line-height: 1.4;
+    color: var(--soft);
+    overflow-wrap: anywhere;
+}
+
+.target-check-result {
+    flex-basis: 100%;
+    margin: 2px 4px 6px;
 }
 
 /* Switch: 52 x 48 touch area with a 48 x 30 track. */

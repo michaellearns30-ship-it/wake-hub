@@ -22,6 +22,7 @@ import java.nio.file.Files;
 import java.nio.file.Path;
 import java.nio.file.Paths;
 import java.util.ArrayList;
+import java.util.Arrays;
 import java.util.List;
 import java.util.concurrent.atomic.AtomicReference;
 
@@ -41,6 +42,7 @@ public final class TestMain {
         run("telegram client errors", TestMain::telegramErrors);
         run("open app launch order", TestMain::openLaunchOrder);
         run("open app error text", TestMain::openErrorText);
+        run("open app check lines", TestMain::openCheckLines);
         run("manifest app visibility", TestMain::manifestVisibility);
 
         System.out.println();
@@ -266,96 +268,181 @@ public final class TestMain {
     private static final class FakeStarter implements OpenPlan.Starter {
         final List<Integer> tried = new ArrayList<>();
         final int failsThrough; // every step with kind <= this value throws
+        final Exception error;
 
         FakeStarter(int failsThrough) {
+            this(failsThrough, new ActivityNotFoundException());
+        }
+
+        FakeStarter(int failsThrough, Exception error) {
             this.failsThrough = failsThrough;
+            this.error = error;
         }
 
         @Override
         public void start(OpenPlan.Step step) throws Exception {
             tried.add(step.kind);
-            if (step.kind <= failsThrough) throw new ActivityNotFoundException();
+            if (step.kind <= failsThrough) throw error;
         }
     }
 
     private static void openLaunchOrder() {
-        // No deep link: launch intent, then the generic package intent.
-        List<OpenPlan.Step> plain = OpenPlan.steps("org.telegram.messenger", "", true);
-        eq(plain.size(), 2, "two steps without a deep link");
-        eq(plain.get(0).kind, OpenPlan.STEP_LAUNCH_INTENT, "launch intent first");
-        eq(plain.get(1).kind, OpenPlan.STEP_PACKAGE_INTENT, "package intent last");
+        OpenPlan.Info ready = new OpenPlan.Info(true, true, true);
 
-        // Deep link set: deep link, then launch intent, then package intent.
-        List<OpenPlan.Step> full = OpenPlan.steps("org.telegram.messenger", "tg://openmessage", true);
-        eq(full.size(), 3, "three steps with a deep link");
+        // A normal app with no deep link: launch intent, launcher activity, package intent.
+        List<OpenPlan.Step> plain = OpenPlan.steps("com.example.app", "", ready);
+        eq(plain.size(), 3, "three steps for a normal app");
+        eq(plain.get(0).kind, OpenPlan.STEP_LAUNCH_INTENT, "launch intent first");
+        eq(plain.get(1).kind, OpenPlan.STEP_EXPLICIT_ACTIVITY, "launcher activity second");
+        eq(plain.get(2).kind, OpenPlan.STEP_PACKAGE_INTENT, "package intent last");
+
+        // Telegram with a blank deep link: launch intent, launcher activity,
+        // tg:// fallback, then package intent. The blank field is not changed.
+        List<OpenPlan.Step> telegram = OpenPlan.steps("org.telegram.messenger", "", ready);
+        eq(telegram.size(), 4, "four steps for Telegram");
+        eq(telegram.get(0).kind, OpenPlan.STEP_LAUNCH_INTENT, "telegram launch intent first");
+        eq(telegram.get(1).kind, OpenPlan.STEP_EXPLICIT_ACTIVITY, "telegram launcher activity second");
+        eq(telegram.get(2).kind, OpenPlan.STEP_STANDARD_SCHEME, "tg:// fallback third");
+        eq(telegram.get(3).kind, OpenPlan.STEP_PACKAGE_INTENT, "telegram package intent last");
+
+        // Telegram with the user's deep link: deep link first, no extra tg:// step.
+        List<OpenPlan.Step> full = OpenPlan.steps("org.telegram.messenger", "tg://openmessage", ready);
+        eq(full.size(), 4, "four steps with a deep link");
         eq(full.get(0).kind, OpenPlan.STEP_DEEP_LINK, "deep link first");
         eq(full.get(1).kind, OpenPlan.STEP_LAUNCH_INTENT, "launch intent second");
-        eq(full.get(2).kind, OpenPlan.STEP_PACKAGE_INTENT, "package intent third");
+        eq(full.get(2).kind, OpenPlan.STEP_EXPLICIT_ACTIVITY, "launcher activity third");
+        eq(full.get(3).kind, OpenPlan.STEP_PACKAGE_INTENT, "package intent last");
 
-        // No launch intent from Android (visibility check returned null):
-        // still try the generic intent with the package name.
-        List<OpenPlan.Step> hidden = OpenPlan.steps("org.telegram.messenger", "", false);
-        eq(hidden.size(), 1, "one step when launch intent is missing");
-        eq(hidden.get(0).kind, OpenPlan.STEP_PACKAGE_INTENT, "package intent still tried");
+        // No launch intent or launcher activity: still try tg:// for Telegram,
+        // and the generic package intent for any app.
+        OpenPlan.Info hidden = new OpenPlan.Info(true, false, false);
+        List<OpenPlan.Step> hiddenTg = OpenPlan.steps("org.telegram.messenger", "", hidden);
+        eq(hiddenTg.size(), 2, "Telegram hidden still has two steps");
+        eq(hiddenTg.get(0).kind, OpenPlan.STEP_STANDARD_SCHEME, "tg:// still tried");
+        eq(hiddenTg.get(1).kind, OpenPlan.STEP_PACKAGE_INTENT, "package intent still tried");
+        List<OpenPlan.Step> hiddenPlain = OpenPlan.steps("com.example.app", "", hidden);
+        eq(hiddenPlain.size(), 1, "one step for a hidden normal app");
+        eq(hiddenPlain.get(0).kind, OpenPlan.STEP_PACKAGE_INTENT, "package intent still tried");
 
         // No package: nothing to try.
-        eq(OpenPlan.steps("", "", true).size(), 0, "no package, no steps");
-        eq(OpenPlan.steps("", "tg://openmessage", true).size(), 1, "deep link only without package");
+        eq(OpenPlan.steps("", "", ready).size(), 0, "no package, no steps");
+        eq(OpenPlan.steps("", "tg://openmessage", ready).size(), 1, "deep link only without package");
 
         // First working step wins and is reported.
         FakeStarter deepOk = new FakeStarter(-1);
-        OpenPlan.Outcome a = OpenPlan.run("org.telegram.messenger", "tg://openmessage", true, deepOk);
+        OpenPlan.Outcome a = OpenPlan.run("org.telegram.messenger", "tg://openmessage", ready, false, deepOk);
         ok(a.ok, "deep link works");
         eq(a.step.kind, OpenPlan.STEP_DEEP_LINK, "deep link reported");
         eq(deepOk.tried.size(), 1, "stops after the first working step");
         ok(OpenPlan.successText(a.step).contains("Working"), "success says Working");
         ok(OpenPlan.successText(a.step).contains("deep link"), "success names the deep link");
 
-        // Deep link fails: launch intent is tried and wins.
         FakeStarter deepFails = new FakeStarter(OpenPlan.STEP_DEEP_LINK);
-        OpenPlan.Outcome dl = OpenPlan.run("org.telegram.messenger", "tg://openmessage", true, deepFails);
+        OpenPlan.Outcome dl = OpenPlan.run("org.telegram.messenger", "tg://openmessage", ready, false, deepFails);
         ok(dl.ok, "launch intent works after deep link fails");
         eq(dl.step.kind, OpenPlan.STEP_LAUNCH_INTENT, "launch intent reported");
         eq(deepFails.tried.toString(), "[0, 1]", "tried deep link then launch intent");
         ok(OpenPlan.successText(dl.step).contains("launch intent"), "success names the launch intent");
 
-        // Deep link and launch intent fail: package intent wins.
         FakeStarter launchFails = new FakeStarter(OpenPlan.STEP_LAUNCH_INTENT);
-        OpenPlan.Outcome li = OpenPlan.run("org.telegram.messenger", "tg://openmessage", true, launchFails);
-        ok(li.ok, "package intent works");
-        eq(li.step.kind, OpenPlan.STEP_PACKAGE_INTENT, "package intent reported");
-        eq(launchFails.tried.toString(), "[0, 1, 2]", "tried all three in order");
-        ok(OpenPlan.successText(li.step).contains("package intent"), "success names the package intent");
+        OpenPlan.Outcome li = OpenPlan.run("org.telegram.messenger", "tg://openmessage", ready, false, launchFails);
+        ok(li.ok, "launcher activity works");
+        eq(li.step.kind, OpenPlan.STEP_EXPLICIT_ACTIVITY, "launcher activity reported");
+        eq(launchFails.tried.toString(), "[0, 1, 2]", "tried deep link, launch, launcher activity");
+        ok(OpenPlan.successText(li.step).contains("launcher activity"), "success names the launcher activity");
+
+        // Telegram with a blank deep link: tg:// wins after launch and launcher fail.
+        FakeStarter explicitFails = new FakeStarter(OpenPlan.STEP_EXPLICIT_ACTIVITY);
+        OpenPlan.Outcome tg = OpenPlan.run("org.telegram.messenger", "", ready, false, explicitFails);
+        ok(tg.ok, "tg:// works");
+        eq(tg.step.kind, OpenPlan.STEP_STANDARD_SCHEME, "tg:// reported");
+        eq(explicitFails.tried.toString(), "[1, 2, 3]", "tried launch, launcher activity, tg://");
+        ok(OpenPlan.successText(tg.step).contains("tg:// link"), "success names the tg:// link");
+
+        // Then the generic package intent is the last try.
+        FakeStarter tgFails = new FakeStarter(OpenPlan.STEP_STANDARD_SCHEME);
+        OpenPlan.Outcome pkg = OpenPlan.run("org.telegram.messenger", "", ready, false, tgFails);
+        ok(pkg.ok, "package intent works after tg:// fails");
+        eq(pkg.step.kind, OpenPlan.STEP_PACKAGE_INTENT, "package intent reported");
+        eq(tgFails.tried.toString(), "[1, 2, 3, 4]", "tried all four in order");
+        ok(OpenPlan.successText(pkg.step).contains("package intent"), "success names the package intent");
 
         // Only the generic package intent exists and it works.
         FakeStarter onlyGeneric = new FakeStarter(-1);
-        OpenPlan.Outcome og = OpenPlan.run("org.telegram.messenger", "", false, onlyGeneric);
+        OpenPlan.Outcome og = OpenPlan.run("com.example.app", "", hidden, false, onlyGeneric);
         ok(og.ok, "generic intent alone works");
-        eq(onlyGeneric.tried.toString(), "[2]", "only the package intent tried");
+        eq(onlyGeneric.tried.toString(), "[4]", "only the package intent tried");
     }
 
     private static void openErrorText() {
-        // Every step fails with ActivityNotFoundException.
-        FakeStarter allFail = new FakeStarter(OpenPlan.STEP_PACKAGE_INTENT);
-        OpenPlan.Outcome out = OpenPlan.run("org.telegram.messenger", "", true, allFail);
-        ok(!out.ok, "all steps fail");
-        eq(allFail.tried.toString(), "[1, 2]", "both launch steps tried");
-        ok(out.detail.contains("No screen in that app accepted the request."), "plain launch error");
-        ok(!out.detail.toLowerCase().contains("not installed"), "never says not installed");
+        // Package not visible at all.
+        FakeStarter hiddenFail = new FakeStarter(OpenPlan.STEP_PACKAGE_INTENT);
+        OpenPlan.Outcome hidden = OpenPlan.run("org.telegram.messenger", "",
+                new OpenPlan.Info(false, false, false), false, hiddenFail);
+        ok(!hidden.ok, "hidden package fails");
+        eq(hiddenFail.tried.toString(), "[3, 4]", "tg:// and package intent tried");
+        eq(hidden.detail, "Package not visible: Wake Hub cannot see org.telegram.messenger.", "hidden detail");
+        eq(OpenPlan.failureText(hidden.detail, false, false),
+                "Could not open. Package not visible: Wake Hub cannot see org.telegram.messenger.", "hidden failure text");
 
-        eq(OpenPlan.failureText("No screen in that app accepted the request.", false, false),
-                "Could not open. No screen in that app accepted the request.", "button failure text");
-        eq(OpenPlan.failureText("No screen in that app accepted the request.", true, true),
-                "Could not open. No screen in that app accepted the request.", "background with overlay");
-        eq(OpenPlan.failureText("No screen in that app accepted the request.", true, false),
-                "Could not open. Allow \"Display over other apps\" for Wake Hub.", "background without overlay");
+        // Package visible but no launch activity.
+        OpenPlan.Outcome noActivity = OpenPlan.run("com.example.app", "",
+                new OpenPlan.Info(true, false, false), false, new FakeStarter(OpenPlan.STEP_PACKAGE_INTENT));
+        eq(noActivity.detail, "No launch activity found for com.example.app.", "no launch activity detail");
+        eq(OpenPlan.failureText(noActivity.detail, true, false),
+                "Could not open. No launch activity found for com.example.app. Also allow \"Display over other apps\" for Wake Hub.",
+                "background without overlay still shows the reason");
+
+        // A real Android security error from a background start.
+        OpenPlan.Outcome blocked = OpenPlan.run("com.example.app", "",
+                new OpenPlan.Info(true, true, true), true,
+                new FakeStarter(OpenPlan.STEP_PACKAGE_INTENT,
+                        new SecurityException("Permission Denial: starting Intent from background")));
+        ok(blocked.detail.startsWith("Blocked by Android (background start): SecurityException"),
+                "background block detail");
+        ok(OpenPlan.failureText(blocked.detail, false, true).contains("background start"),
+                "failure text keeps the real reason");
+
+        // Visible app where every start throws ActivityNotFoundException: keep the real error.
+        OpenPlan.Outcome real = OpenPlan.run("com.example.app", "",
+                new OpenPlan.Info(true, true, true), false, new FakeStarter(OpenPlan.STEP_PACKAGE_INTENT));
+        ok(!real.ok, "all steps fail");
+        ok(real.detail.startsWith("ActivityNotFoundException"), "real error class shown");
+        ok(real.detail.contains("No Activity found to handle Intent"), "real error message shown");
+        ok(!real.detail.toLowerCase().contains("not installed"), "never says not installed");
+
         eq(OpenPlan.plainError(new SecurityException("Permission Denial")),
-                "Android blocked the launch.", "security error text");
-        eq(OpenPlan.plainError(new RuntimeException()), "Android did not start the app.", "empty error text");
+                "Android blocked the launch: SecurityException: Permission Denial", "security error text");
+        eq(OpenPlan.plainError(new RuntimeException()),
+                "RuntimeException: Android did not start the app.", "empty error text");
+        eq(OpenPlan.failureText("x", false, false), "Could not open. x", "plain failure text");
         ok(OpenPlan.failureText("", false, false).startsWith("Could not open."), "blank detail still says could not open");
-
-        // The old message must not come back.
         ok(!OpenPlan.failureText("x", true, false).toLowerCase().contains("not installed"), "no not installed text");
+    }
+
+    private static void openCheckLines() {
+        List<String> hidden = OpenPlan.checkLines("org.telegram.messenger", false, "not found",
+                "none", false, false, Arrays.asList("org.telegram.messenger.beta"));
+        ok(hidden.contains("Checked package: org.telegram.messenger"), "checked package line");
+        ok(hidden.contains("Package visible: no"), "visible no line");
+        ok(hidden.contains("Package path: not found"), "not found path line");
+        ok(hidden.contains("Launch activity: none"), "no launch activity line");
+        ok(hidden.contains("Launch intent: no"), "no launch intent line");
+        ok(hidden.contains("Display over other apps: off"), "overlay off line");
+        ok(hidden.contains("Package not visible: Wake Hub cannot see org.telegram.messenger."), "not visible line");
+        ok(hidden.contains("Wake Hub sees this package name: org.telegram.messenger"), "package name line");
+        ok(hidden.contains("Other Telegram-like packages visible: org.telegram.messenger.beta"), "other telegram packages line");
+
+        List<String> shown = OpenPlan.checkLines("com.android.settings", true,
+                "/data/app/base.apk", "com.android.settings.Settings", true, true, new ArrayList<>());
+        ok(shown.contains("Package visible: yes"), "visible yes line");
+        ok(shown.contains("Package path: /data/app/base.apk"), "path line");
+        ok(shown.contains("Launch activity: com.android.settings.Settings"), "activity line");
+        ok(shown.contains("Launch intent: yes"), "launch intent yes line");
+        ok(shown.contains("Display over other apps: on"), "overlay on line");
+        for (String line : shown) {
+            ok(!line.startsWith("Package not visible"), "visible app has no not-visible line");
+        }
     }
 
     private static void manifestVisibility() throws Exception {

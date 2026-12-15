@@ -35,7 +35,7 @@
             extra: true,
             extraLabel: 'Deep link (optional)',
             extraPlaceholder: 'Leave blank to just open the app',
-            extraHelp: 'A link the app understands. If it cannot open the link, Wake Hub tries the app itself, then a plain package launch.'
+            extraHelp: 'A link the app understands. If it cannot open the link, Wake Hub tries the app launch, the launcher activity, and for Telegram the tg:// link.'
         },
         tasker: {
             valueLabel: 'Tasker task name',
@@ -93,6 +93,7 @@
     var wakeStartedAt = 0;
     var toastTimer = null;
     var pollTimer = null;
+    var openChecks = {};
 
     var $ = function (id) { return document.getElementById(id); };
     var wakeBtn = $('wakeBtn');
@@ -133,6 +134,8 @@
     var formEnabledSwitch = $('formEnabledSwitch');
     var deleteTargetBtn = $('deleteTargetBtn');
     var closeSettingsBtn = $('closeSettingsBtn');
+    var openCheckWrap = $('openCheckWrap');
+    var openCheckResult = $('openCheckResult');
 
     // ---------------------------------------------------------------------
     // Browser preview. Used only when the native WakeHub bridge is absent.
@@ -144,7 +147,7 @@
         var installedApps = { gitsync: true, telegram: true, tasker: false };
         var pv = {
             preview: true,
-            version: '0.1.1',
+            version: '0.1.2',
             tokenSet: true,
             tokenHint: '••••7kQ2',
             botUsername: 'wake_hub_demo_bot',
@@ -225,9 +228,11 @@
                 if (t.type === 'tasker') return 'Tasker is not installed.';
                 if (t.type === 'gitsync') return 'GitSync is not installed.';
                 if (t.type === 'open') {
-                    return pv.permissions.overlay
-                        ? 'Could not open. No screen in that app accepted the request.'
-                        : 'Could not open. Allow "Display over other apps" for Wake Hub.';
+                    var reason = 'Package not visible: Wake Hub cannot see ' + t.value + '.';
+                    if (!pv.permissions.overlay) {
+                        reason += ' Also allow "Display over other apps" for Wake Hub.';
+                    }
+                    return 'Could not open. ' + reason;
                 }
                 return 'Could not run.';
             }
@@ -357,6 +362,37 @@
                 }, 750);
                 return JSON.stringify({ ok: true });
             },
+            checkOpen: function (pkg) {
+                pkg = String(pkg || '').trim();
+                var visible = readyInstalled(pkg);
+                var path = visible ? '/data/app/~~preview/' + pkg + '/base.apk' : 'not found';
+                var activity = 'none';
+                if (pkg === 'org.telegram.messenger') activity = 'org.telegram.ui.LaunchActivity';
+                else if (pkg === 'com.viscouspot.gitsync') activity = 'com.viscouspot.gitsync.MainActivity';
+                var lines = [
+                    'Checked package: ' + pkg,
+                    'Package visible: ' + (visible ? 'yes' : 'no'),
+                    'Package path: ' + path,
+                    'Launch activity: ' + activity,
+                    'Launch intent: ' + (visible ? 'yes' : 'no'),
+                    'Display over other apps: ' + (pv.permissions.overlay ? 'on' : 'off')
+                ];
+                if (!visible) {
+                    lines.push('Package not visible: Wake Hub cannot see ' + pkg + '.');
+                    lines.push('Wake Hub sees this package name: ' + pkg);
+                    lines.push('Other Telegram-like packages visible: none');
+                    lines.push('Check the package name. A work profile or app clone may hide this app.');
+                }
+                return JSON.stringify({
+                    package: pkg,
+                    visible: visible,
+                    path: path,
+                    launchActivity: activity,
+                    launchIntent: visible,
+                    overlay: !!pv.permissions.overlay,
+                    lines: lines
+                });
+            },
             openPermission: function (kind) {
                 if (kind === 'notifications' || kind === 'overlay' || kind === 'battery') {
                     pv.permissions[kind] = true;
@@ -476,6 +512,62 @@
             if (t.extra && !PACKAGE_RE.test(t.extra)) return 'The package must look like com.example.app, or be blank.';
         }
         return null;
+    }
+
+    function renderCheckResult(res) {
+        var lines = res && Array.isArray(res.lines) ? res.lines : [];
+        var html = '<strong>Check result</strong><ul class="check-lines">';
+        lines.forEach(function (line) {
+            html += '<li>' + escapeHtml(line) + '</li>';
+        });
+        html += '</ul>';
+        return html;
+    }
+
+    function setEditorCheck(res) {
+        if (!openCheckResult) return;
+        if (!res) {
+            openCheckResult.hidden = true;
+            openCheckResult.innerHTML = '';
+            return;
+        }
+        openCheckResult.innerHTML = renderCheckResult(res);
+        openCheckResult.hidden = false;
+    }
+
+    function runOpenCheck(source, id, pkg) {
+        pkg = String(pkg || '').trim();
+        if (!PACKAGE_RE.test(pkg)) {
+            var problem = 'Enter an app package like com.viscouspot.gitsync.';
+            if (source === 'editor') setTargetError(problem); else showToast(problem);
+            return;
+        }
+        var raw;
+        try {
+            raw = bridge.checkOpen(pkg);
+        } catch (e) {
+            var failed = 'Could not check that app.';
+            if (source === 'editor') setTargetError(failed); else showToast(failed);
+            return;
+        }
+        var res;
+        try {
+            res = JSON.parse(raw);
+        } catch (e) {
+            res = { error: 'The app sent an unexpected reply.' };
+        }
+        if (res && res.error) {
+            if (source === 'editor') setTargetError(res.error); else showToast(res.error);
+            return;
+        }
+        if (source === 'editor') {
+            if (activeModal !== 'targetModal') return;
+            setTargetError('');
+            setEditorCheck(res);
+        } else {
+            openChecks[id] = res;
+            renderTargets();
+        }
     }
 
     function showToast(message) {
@@ -719,7 +811,11 @@
                 + '<span class="target-state ' + stateClass + '">' + escapeHtml(targetStateLine(t, last)) + '</span>'
                 + '</span>'
                 + '</button>'
+                + '<span class="target-tail">'
+                + (t.type === 'open' ? '<button class="check-mini" type="button" data-action="check-open" data-source="list" data-id="' + id + '" aria-label="Check ' + name + '">Check</button>' : '')
                 + '<button class="switch' + (t.enabled ? ' on' : '') + '" type="button" role="switch" aria-checked="' + (t.enabled ? 'true' : 'false') + '" aria-label="' + (t.enabled ? 'Switch off ' : 'Switch on ') + name + '" data-action="toggle-target" data-id="' + id + '"><span class="knob"></span></button>'
+                + '</span>'
+                + (t.type === 'open' && openChecks[t.id] ? '<div class="check-result target-check-result">' + renderCheckResult(openChecks[t.id]) + '</div>' : '')
                 + '</li>';
         });
         targetsList.innerHTML = html;
@@ -914,6 +1010,8 @@
         valueHelp.textContent = spec.help;
         valueInput.inputMode = spec.inputmode || 'text';
         extraWrap.hidden = !spec.extra;
+        if (openCheckWrap) openCheckWrap.hidden = typeSelect.value !== 'open';
+        if (typeSelect.value !== 'open') setEditorCheck(null);
         if (spec.extra) {
             extraLabel.textContent = spec.extraLabel;
             extraInput.placeholder = spec.extraPlaceholder;
@@ -955,6 +1053,7 @@
         deleteTargetBtn.hidden = !existing;
         resetDeleteButton();
         setTargetError('');
+        setEditorCheck(null);
         syncEditorFields();
         updateFormEnabledSwitch();
         setTimeout(function () {
@@ -1000,6 +1099,7 @@
         var wasEditing = !!editingId;
         var res = saveTargetsList(list, setTargetError);
         if (res) {
+            delete openChecks[draft.id];
             closeModal();
             showToast(wasEditing ? 'Wake updated.' : 'Wake added.');
         }
@@ -1038,6 +1138,7 @@
         var list = state.targets.filter(function (t) { return t.id !== editingId; }).map(cleanTarget);
         var res = saveTargetsList(list, setTargetError);
         if (res) {
+            delete openChecks[editingId];
             closeModal();
             showToast('Wake removed.');
         }
@@ -1077,6 +1178,18 @@
             openTargetEditor(el.getAttribute('data-id'));
         } else if (action === 'toggle-target') {
             toggleTarget(el.getAttribute('data-id'));
+        } else if (action === 'check-open') {
+            var source = el.getAttribute('data-source') || 'list';
+            if (source === 'editor') {
+                runOpenCheck('editor', null, valueInput.value);
+            } else if (state) {
+                var checkId = el.getAttribute('data-id');
+                var found = null;
+                for (var ci = 0; ci < state.targets.length; ci++) {
+                    if (state.targets[ci].id === checkId) { found = state.targets[ci]; break; }
+                }
+                if (found) runOpenCheck('list', checkId, found.value);
+            }
         } else if (action === 'open-bot') {
             if (!state) return;
             if (state.preview) {
@@ -1166,7 +1279,10 @@
         updateFormEnabledSwitch();
     });
 
-    valueInput.addEventListener('input', function () { setTargetError(''); });
+    valueInput.addEventListener('input', function () {
+        setTargetError('');
+        if (typeSelect.value === 'open') setEditorCheck(null);
+    });
     nameInput.addEventListener('input', function () { setTargetError(''); });
     extraInput.addEventListener('input', function () { setTargetError(''); });
 

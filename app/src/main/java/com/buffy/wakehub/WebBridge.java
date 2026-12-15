@@ -110,6 +110,18 @@ public final class WebBridge {
     }
 
     @JavascriptInterface
+    public String checkOpen(String pkg) {
+        try {
+            String clean = Target.clean(pkg);
+            String problem = new Target("check", "Check", Target.TYPE_OPEN, clean, "", true).validate();
+            if (problem != null) return State.error(problem);
+            return WakeRunner.checkOpen(activity.getApplicationContext(), clean).toString();
+        } catch (Exception e) {
+            return State.error("Could not check that app.");
+        }
+    }
+
+    @JavascriptInterface
     public String wakeAll() {
         try {
             WakeRunner.wakeAsync(activity.getApplicationContext(), "all", WakeRunner.SOURCE_BUTTON, null);

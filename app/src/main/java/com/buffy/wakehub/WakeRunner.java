@@ -6,6 +6,9 @@ import android.app.NotificationManager;
 import android.app.PendingIntent;
 import android.content.Context;
 import android.content.Intent;
+import android.content.pm.ApplicationInfo;
+import android.content.pm.PackageInfo;
+import android.content.pm.PackageManager;
 import android.content.pm.ResolveInfo;
 import android.net.Uri;
 import android.os.Build;
@@ -19,6 +22,7 @@ import org.json.JSONObject;
 
 import java.text.SimpleDateFormat;
 import java.util.ArrayList;
+import java.util.Collections;
 import java.util.Date;
 import java.util.List;
 import java.util.Locale;
@@ -213,17 +217,22 @@ public final class WakeRunner {
 
     private static Result openApp(Context c, Target t, String source) {
         // Do not trust a package check before launching. Android can hide other
-        // apps from us, so we just try, in order, and report what happened.
-        Intent launch = null;
-        try {
-            launch = c.getPackageManager().getLaunchIntentForPackage(t.value);
-        } catch (Exception ignored) {
-            // No launch intent is fine; the generic package intent can still work.
-        }
-        final Intent launchIntent = launch;
+        // apps from us, so we try every route, in order, and report what happened.
+        final PackageManager pm = c.getPackageManager();
         final String pkg = t.value;
         final String deepLink = t.extra;
-        OpenPlan.Outcome outcome = OpenPlan.run(pkg, deepLink, launchIntent != null, step -> {
+        Intent launch = null;
+        try {
+            launch = pm.getLaunchIntentForPackage(pkg);
+        } catch (Exception ignored) {
+            // No launch intent is fine; the other routes can still work.
+        }
+        final Intent launchIntent = launch;
+        final ResolveInfo launcher = launcherActivity(pm, pkg);
+        boolean visible = Phone.packageInstalled(c, pkg);
+        OpenPlan.Info info = new OpenPlan.Info(visible, launchIntent != null, launcher != null);
+        boolean background = !SOURCE_BUTTON.equals(source);
+        OpenPlan.Outcome outcome = OpenPlan.run(pkg, deepLink, info, background, step -> {
             Intent intent;
             switch (step.kind) {
                 case OpenPlan.STEP_DEEP_LINK:
@@ -233,6 +242,18 @@ public final class WakeRunner {
                 case OpenPlan.STEP_LAUNCH_INTENT:
                     if (launchIntent == null) throw new IllegalStateException("No launch intent");
                     intent = new Intent(launchIntent);
+                    break;
+                case OpenPlan.STEP_EXPLICIT_ACTIVITY:
+                    if (launcher == null || launcher.activityInfo == null) {
+                        throw new IllegalStateException("No launch activity");
+                    }
+                    intent = new Intent(Intent.ACTION_MAIN);
+                    intent.addCategory(Intent.CATEGORY_LAUNCHER);
+                    intent.setClassName(launcher.activityInfo.packageName, launcher.activityInfo.name);
+                    break;
+                case OpenPlan.STEP_STANDARD_SCHEME:
+                    intent = new Intent(Intent.ACTION_VIEW, Uri.parse(OpenPlan.TELEGRAM_LINK));
+                    intent.setPackage(pkg);
                     break;
                 case OpenPlan.STEP_PACKAGE_INTENT:
                 default:
@@ -247,8 +268,101 @@ public final class WakeRunner {
         if (outcome.ok) {
             return new Result(t, true, OpenPlan.successText(outcome.step));
         }
-        boolean background = !SOURCE_BUTTON.equals(source);
         return new Result(t, false, OpenPlan.failureText(outcome.detail, background, Phone.overlayAllowed(c)));
+    }
+
+    private static ResolveInfo launcherActivity(PackageManager pm, String pkg) {
+        if (pm == null || pkg == null || pkg.trim().isEmpty()) return null;
+        try {
+            Intent query = new Intent(Intent.ACTION_MAIN);
+            query.addCategory(Intent.CATEGORY_LAUNCHER);
+            query.setPackage(pkg);
+            List<ResolveInfo> list = pm.queryIntentActivities(query, 0);
+            if (list == null) return null;
+            for (ResolveInfo ri : list) {
+                if (ri != null && ri.activityInfo != null) return ri;
+            }
+        } catch (Exception ignored) {
+            // Android did not show us a launcher activity.
+        }
+        return null;
+    }
+
+    /** Dry test for the Check button. It does not open the app. */
+    public static JSONObject checkOpen(Context c, String rawPackage) {
+        Context app = c.getApplicationContext();
+        String pkg = Target.clean(rawPackage);
+        JSONObject out = new JSONObject();
+        try {
+            PackageManager pm = app.getPackageManager();
+            boolean visible = false;
+            String path = "not found";
+            try {
+                PackageInfo pi = pm.getPackageInfo(pkg, 0);
+                visible = true;
+                if (pi.applicationInfo != null) {
+                    String dir = pi.applicationInfo.sourceDir;
+                    if (dir == null || dir.trim().isEmpty()) dir = pi.applicationInfo.publicSourceDir;
+                    if (dir != null && !dir.trim().isEmpty()) path = dir.trim();
+                }
+            } catch (Exception ignored) {
+                // The package is not visible to Wake Hub.
+            }
+
+            Intent launch = null;
+            try {
+                launch = pm.getLaunchIntentForPackage(pkg);
+            } catch (Exception ignored) {
+                // No launch intent.
+            }
+            boolean hasLaunchIntent = launch != null;
+            String launchActivity = "none";
+            if (hasLaunchIntent && launch.getComponent() != null) {
+                launchActivity = launch.getComponent().getClassName();
+            }
+            ResolveInfo launcher = launcherActivity(pm, pkg);
+            if (launcher != null && launcher.activityInfo != null) {
+                launchActivity = launcher.activityInfo.name;
+            }
+
+            boolean overlay = Phone.overlayAllowed(app);
+            List<String> others = telegramPackages(pm, pkg);
+            List<String> lines = OpenPlan.checkLines(
+                    pkg, visible, path, launchActivity, hasLaunchIntent, overlay, others);
+
+            out.put("package", pkg);
+            out.put("visible", visible);
+            out.put("path", path);
+            out.put("launchActivity", launchActivity);
+            out.put("launchIntent", hasLaunchIntent);
+            out.put("overlay", overlay);
+            JSONArray arr = new JSONArray();
+            for (String line : lines) arr.put(line);
+            out.put("lines", arr);
+        } catch (JSONException ignored) {
+            // These are simple strings and booleans.
+        }
+        return out;
+    }
+
+    private static List<String> telegramPackages(PackageManager pm, String checked) {
+        List<String> out = new ArrayList<>();
+        try {
+            List<ApplicationInfo> apps = pm.getInstalledApplications(0);
+            if (apps != null) {
+                for (ApplicationInfo ai : apps) {
+                    if (ai == null || ai.packageName == null) continue;
+                    String p = ai.packageName;
+                    if (p.equals(checked)) continue;
+                    if (OpenPlan.looksLikeTelegram(p)) out.add(p);
+                }
+            }
+            Collections.sort(out);
+            if (out.size() > 8) out = new ArrayList<>(out.subList(0, 8));
+        } catch (Exception ignored) {
+            // The phone did not list its apps.
+        }
+        return out;
     }
 
     private static Result pokeGitSync(Context c, Target t) {
