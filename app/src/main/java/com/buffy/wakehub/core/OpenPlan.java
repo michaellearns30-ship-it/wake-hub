@@ -16,6 +16,7 @@ public final class OpenPlan {
     public static final int STEP_PACKAGE_INTENT = 4;
 
     public static final String TELEGRAM_PACKAGE = "org.telegram.messenger";
+    public static final String TELEGRAM_PACKAGE_WEB = "org.telegram.messenger.web";
     public static final String TELEGRAM_LINK = "tg://";
 
     public static final class Step {
@@ -59,6 +60,13 @@ public final class OpenPlan {
     }
 
     private OpenPlan() {}
+
+    /** Pick the first Telegram package the phone can see. Keep the standard name if neither is visible. */
+    public static String pickTelegramPackage(boolean messengerVisible, boolean webVisible) {
+        if (messengerVisible) return TELEGRAM_PACKAGE;
+        if (webVisible) return TELEGRAM_PACKAGE_WEB;
+        return TELEGRAM_PACKAGE;
+    }
 
     /** True for Telegram and packages that look like Telegram (clones, beta builds). */
     public static boolean looksLikeTelegram(String pkg) {

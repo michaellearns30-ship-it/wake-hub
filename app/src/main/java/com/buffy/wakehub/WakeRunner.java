@@ -339,6 +339,9 @@ public final class WakeRunner {
             JSONArray arr = new JSONArray();
             for (String line : lines) arr.put(line);
             out.put("lines", arr);
+            JSONArray otherArr = new JSONArray();
+            for (String other : others) otherArr.put(other);
+            out.put("otherPackages", otherArr);
         } catch (JSONException ignored) {
             // These are simple strings and booleans.
         }

@@ -43,6 +43,7 @@ public final class TestMain {
         run("open app launch order", TestMain::openLaunchOrder);
         run("open app error text", TestMain::openErrorText);
         run("open app check lines", TestMain::openCheckLines);
+        run("telegram preset package pick", TestMain::telegramPresetPick);
         run("manifest app visibility", TestMain::manifestVisibility);
 
         System.out.println();
@@ -443,6 +444,19 @@ public final class TestMain {
         for (String line : shown) {
             ok(!line.startsWith("Package not visible"), "visible app has no not-visible line");
         }
+    }
+
+    private static void telegramPresetPick() {
+        eq(OpenPlan.pickTelegramPackage(true, true), "org.telegram.messenger", "standard first when both visible");
+        eq(OpenPlan.pickTelegramPackage(false, true), "org.telegram.messenger.web", "web picked when only web visible");
+        eq(OpenPlan.pickTelegramPackage(true, false), "org.telegram.messenger", "standard picked when only standard visible");
+        eq(OpenPlan.pickTelegramPackage(false, false), "org.telegram.messenger", "standard kept when none visible");
+
+        List<Target> web = Target.defaults("org.telegram.messenger.web");
+        eq(web.size(), 4, "four presets");
+        eq(web.get(2).id, "telegram-open", "telegram preset id");
+        eq(web.get(2).value, "org.telegram.messenger.web", "preset uses visible web package");
+        eq(Target.defaults().get(2).value, "org.telegram.messenger", "default preset stays standard");
     }
 
     private static void manifestVisibility() throws Exception {

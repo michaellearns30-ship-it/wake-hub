@@ -175,14 +175,21 @@ public final class Target {
         return out;
     }
 
-    /** First-run list. Two live targets and two templates Mike can switch on. */
+    /** First-run presets with the standard Telegram package name. */
     public static List<Target> defaults() {
+        return defaults(OpenPlan.TELEGRAM_PACKAGE);
+    }
+
+    /** First-run presets. The caller picks the visible Telegram package name. */
+    public static List<Target> defaults(String telegramPackage) {
+        String telegram = clean(telegramPackage).isEmpty()
+                ? OpenPlan.TELEGRAM_PACKAGE : clean(telegramPackage);
         List<Target> out = new ArrayList<>();
         out.add(new Target("phone-notification", "Phone notification", TYPE_NOTIFY,
                 "Wake Hub is awake.", "", true));
         out.add(new Target("gitsync-sync", "GitSync sync", TYPE_GITSYNC, "", "", true));
         out.add(new Target("telegram-open", "Open Telegram", TYPE_OPEN,
-                "org.telegram.messenger", "", false));
+                telegram, "", false));
         out.add(new Target("tasker-task", "Tasker task", TYPE_TASKER,
                 "Wake Up", "", false));
         return out;

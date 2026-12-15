@@ -30,7 +30,7 @@
         open: {
             valueLabel: 'App package name',
             placeholder: 'com.viscouspot.gitsync',
-            help: 'GitSync is com.viscouspot.gitsync. Telegram is org.telegram.messenger.',
+            help: 'GitSync is com.viscouspot.gitsync. Telegram is org.telegram.messenger or org.telegram.messenger.web.',
             inputmode: 'text',
             extra: true,
             extraLabel: 'Deep link (optional)',
@@ -147,7 +147,7 @@
         var installedApps = { gitsync: true, telegram: true, tasker: false };
         var pv = {
             preview: true,
-            version: '0.1.2',
+            version: '0.1.3',
             tokenSet: true,
             tokenHint: '••••7kQ2',
             botUsername: 'wake_hub_demo_bot',
@@ -377,10 +377,14 @@
                     'Launch intent: ' + (visible ? 'yes' : 'no'),
                     'Display over other apps: ' + (pv.permissions.overlay ? 'on' : 'off')
                 ];
+                var others = [];
+                if (!visible && pkg.indexOf('telegram') >= 0) {
+                    others = ['org.telegram.messenger.web'];
+                }
                 if (!visible) {
                     lines.push('Package not visible: Wake Hub cannot see ' + pkg + '.');
                     lines.push('Wake Hub sees this package name: ' + pkg);
-                    lines.push('Other Telegram-like packages visible: none');
+                    lines.push('Other Telegram-like packages visible: ' + (others.length ? others.join(', ') : 'none'));
                     lines.push('Check the package name. A work profile or app clone may hide this app.');
                 }
                 return JSON.stringify({
@@ -390,6 +394,7 @@
                     launchActivity: activity,
                     launchIntent: visible,
                     overlay: !!pv.permissions.overlay,
+                    otherPackages: others,
                     lines: lines
                 });
             },
@@ -514,11 +519,25 @@
         return null;
     }
 
-    function renderCheckResult(res) {
+    function renderCheckResult(res, context) {
         var lines = res && Array.isArray(res.lines) ? res.lines : [];
+        var others = res && !res.visible && Array.isArray(res.otherPackages) ? res.otherPackages : [];
         var html = '<strong>Check result</strong><ul class="check-lines">';
         lines.forEach(function (line) {
-            html += '<li>' + escapeHtml(line) + '</li>';
+            if (others.length && line.indexOf('Other Telegram-like packages visible:') === 0) {
+                html += '<li class="check-other"><span class="check-other-label">Other Telegram-like packages visible:</span>';
+                others.forEach(function (pkg) {
+                    var source = context && context.source === 'list' ? 'list' : 'editor';
+                    html += '<span class="check-use-row"><code class="check-pkg">' + escapeHtml(pkg) + '</code>'
+                        + '<button class="check-use-btn" type="button" data-action="use-package" data-pkg="' + escapeHtml(pkg) + '"'
+                        + ' data-source="' + source + '"'
+                        + (source === 'list' ? ' data-id="' + escapeHtml(context.id) + '"' : '')
+                        + ' aria-label="Use ' + escapeHtml(pkg) + '">Use</button></span>';
+                });
+                html += '</li>';
+            } else {
+                html += '<li>' + escapeHtml(line) + '</li>';
+            }
         });
         html += '</ul>';
         return html;
@@ -531,7 +550,7 @@
             openCheckResult.innerHTML = '';
             return;
         }
-        openCheckResult.innerHTML = renderCheckResult(res);
+        openCheckResult.innerHTML = renderCheckResult(res, { source: 'editor' });
         openCheckResult.hidden = false;
     }
 
@@ -815,7 +834,7 @@
                 + (t.type === 'open' ? '<button class="check-mini" type="button" data-action="check-open" data-source="list" data-id="' + id + '" aria-label="Check ' + name + '">Check</button>' : '')
                 + '<button class="switch' + (t.enabled ? ' on' : '') + '" type="button" role="switch" aria-checked="' + (t.enabled ? 'true' : 'false') + '" aria-label="' + (t.enabled ? 'Switch off ' : 'Switch on ') + name + '" data-action="toggle-target" data-id="' + id + '"><span class="knob"></span></button>'
                 + '</span>'
-                + (t.type === 'open' && openChecks[t.id] ? '<div class="check-result target-check-result">' + renderCheckResult(openChecks[t.id]) + '</div>' : '')
+                + (t.type === 'open' && openChecks[t.id] ? '<div class="check-result target-check-result">' + renderCheckResult(openChecks[t.id], { source: 'list', id: t.id }) + '</div>' : '')
                 + '</li>';
         });
         targetsList.innerHTML = html;
@@ -1189,6 +1208,30 @@
                     if (state.targets[ci].id === checkId) { found = state.targets[ci]; break; }
                 }
                 if (found) runOpenCheck('list', checkId, found.value);
+            }
+        } else if (action === 'use-package') {
+            if (!state) return;
+            var usePkg = el.getAttribute('data-pkg') || '';
+            if (!PACKAGE_RE.test(usePkg)) return;
+            var useSource = el.getAttribute('data-source') || 'editor';
+            if (useSource === 'editor') {
+                valueInput.value = usePkg;
+                setTargetError('');
+                setEditorCheck(null);
+                showToast('Package filled in: ' + usePkg);
+            } else {
+                var useId = el.getAttribute('data-id');
+                var useList = state.targets.map(function (t) {
+                    var copy = cleanTarget(t);
+                    if (copy.id === useId) copy.value = usePkg;
+                    return copy;
+                });
+                var useRes = saveTargetsList(useList, null);
+                if (useRes) {
+                    delete openChecks[useId];
+                    runOpenCheck('list', useId, usePkg);
+                    showToast('Package changed to ' + usePkg + '.');
+                }
             }
         } else if (action === 'open-bot') {
             if (!state) return;

@@ -3,6 +3,7 @@ package com.buffy.wakehub;
 import android.content.Context;
 import android.content.SharedPreferences;
 
+import com.buffy.wakehub.core.OpenPlan;
 import com.buffy.wakehub.core.Target;
 
 import java.util.HashSet;
@@ -104,12 +105,18 @@ public final class Store {
 
     public static List<Target> targets(Context c) {
         String raw = prefs(c).getString(K_TARGETS, null);
-        if (raw == null) return Target.defaults();
+        if (raw == null) return defaultTargets(c);
         try {
             return Target.listFromJson(raw);
         } catch (Exception e) {
-            return Target.defaults();
+            return defaultTargets(c);
         }
+    }
+
+    private static List<Target> defaultTargets(Context c) {
+        boolean standard = Phone.packageInstalled(c, OpenPlan.TELEGRAM_PACKAGE);
+        boolean web = Phone.packageInstalled(c, OpenPlan.TELEGRAM_PACKAGE_WEB);
+        return Target.defaults(OpenPlan.pickTelegramPackage(standard, web));
     }
 
     public static void saveTargets(Context c, List<Target> targets) {
