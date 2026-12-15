@@ -1,0 +1,402 @@
+package com.buffy.wakehub.tests;
+
+import com.buffy.wakehub.core.BotEngine;
+import com.buffy.wakehub.core.Command;
+import com.buffy.wakehub.core.Target;
+import com.buffy.wakehub.core.TelegramClient;
+
+import com.sun.net.httpserver.HttpExchange;
+import com.sun.net.httpserver.HttpServer;
+
+import org.json.JSONArray;
+import org.json.JSONObject;
+
+import java.io.ByteArrayOutputStream;
+import java.io.IOException;
+import java.io.InputStream;
+import java.io.OutputStream;
+import java.net.InetSocketAddress;
+import java.nio.charset.StandardCharsets;
+import java.util.ArrayList;
+import java.util.List;
+import java.util.concurrent.atomic.AtomicReference;
+
+/** Zero-dependency test runner. Run with tests/run-tests.sh. */
+public final class TestMain {
+    private static int passed = 0;
+    private static int failed = 0;
+
+    public static void main(String[] args) {
+        run("command parsing", TestMain::commandParsing);
+        run("target validation", TestMain::targetValidation);
+        run("target list json", TestMain::targetListJson);
+        run("target selection", TestMain::targetSelection);
+        run("bot pairing and commands", TestMain::botPairing);
+        run("telegram token shape", TestMain::telegramTokenShape);
+        run("telegram client against fake server", TestMain::telegramClient);
+        run("telegram client errors", TestMain::telegramErrors);
+
+        System.out.println();
+        System.out.println(passed + " passed, " + failed + " failed");
+        if (failed > 0) System.exit(1);
+    }
+
+    private interface Check {
+        void run() throws Exception;
+    }
+
+    private static void run(String name, Check check) {
+        try {
+            check.run();
+            passed++;
+            System.out.println("PASS  " + name);
+        } catch (Throwable e) {
+            failed++;
+            System.out.println("FAIL  " + name + " -> " + e);
+            e.printStackTrace(System.out);
+        }
+    }
+
+    private static void eq(Object actual, Object expected, String what) {
+        if (expected == null ? actual != null : !expected.equals(actual)) {
+            throw new AssertionError(what + ": expected <" + expected + "> but got <" + actual + ">");
+        }
+    }
+
+    private static void ok(boolean value, String what) {
+        if (!value) throw new AssertionError(what);
+    }
+
+    private static void commandParsing() {
+        eq(Command.parse("wake all").kind, Command.Kind.WAKE_ALL, "wake all");
+        eq(Command.parse("  WAKE   ALL ").kind, Command.Kind.WAKE_ALL, "case and spacing");
+        eq(Command.parse("wake all").filter, "all", "all filter");
+        eq(Command.parse("/wake all").kind, Command.Kind.WAKE_ALL, "slash command");
+        eq(Command.parse("/wake@wake_hub_bot all").kind, Command.Kind.WAKE_ALL, "addressed command");
+        eq(Command.parse("wake").kind, Command.Kind.WAKE_ALL, "bare wake");
+        eq(Command.parse("wake gitsync").kind, Command.Kind.WAKE_ONE, "wake one");
+        eq(Command.parse("wake gitsync").filter, "gitsync", "wake one filter");
+        eq(Command.parse("wake Open Telegram").filter, "Open Telegram", "wake name with space");
+        eq(Command.parse("status").kind, Command.Kind.STATUS, "status");
+        eq(Command.parse("/status").kind, Command.Kind.STATUS, "slash status");
+        eq(Command.parse("help").kind, Command.Kind.HELP, "help");
+        eq(Command.parse("/start").kind, Command.Kind.HELP, "/start");
+        eq(Command.parse("hello there").kind, Command.Kind.NONE, "ordinary chatter");
+        eq(Command.parse("").kind, Command.Kind.NONE, "empty");
+        eq(Command.parse(null).kind, Command.Kind.NONE, "null");
+        ok(Command.helpText().contains("wake all"), "help mentions wake all");
+    }
+
+    private static void targetValidation() {
+        List<Target> defaults = Target.defaults();
+        eq(defaults.size(), 4, "four default targets");
+        eq(defaults.get(0).type, Target.TYPE_NOTIFY, "default notification");
+        eq(defaults.get(1).type, Target.TYPE_GITSYNC, "default gitsync");
+        ok(!defaults.get(1).id.isEmpty(), "id present");
+        for (Target t : defaults) eq(t.validate(), null, "default valid: " + t.name);
+
+        eq(new Target("", "", "notify", "", "", true).validate(), "Add a name.", "empty name");
+        ok(new Target("", "x", "nope", "", "", true).validate() != null, "bad type rejected");
+        ok(new Target("", "GitSync", "open", "not a package", "", true).validate() != null, "bad package rejected");
+        eq(new Target("", "Telegram", "open", "org.telegram.messenger", "", true).validate(), null, "valid package");
+        eq(new Target("", "GitSync", "gitsync", "", "", true).validate(), null, "blank repo");
+        eq(new Target("", "GitSync", "gitsync", "0", "", true).validate(), null, "repo 0");
+        ok(new Target("", "GitSync", "gitsync", "abc", "", true).validate() != null, "bad repo rejected");
+        eq(new Target("", "Tasker", "tasker", "Wake Up", "", true).validate(), null, "tasker task");
+        ok(new Target("", "Tasker", "tasker", "", "", true).validate() != null, "empty tasker name rejected");
+        eq(new Target("", "Wake", "broadcast", "com.example.WAKE", "", true).validate(), null, "broadcast action");
+        ok(new Target("", "Wake", "broadcast", "bad action", "", true).validate() != null, "bad action rejected");
+        ok(new Target("", "Wake", "broadcast", "com.example.WAKE", "not a package", true).validate() != null, "bad limit package rejected");
+        ok(new Target("", "Long", "notify", repeat('a', 301), "", true).validate() != null, "long text rejected");
+    }
+
+    private static String repeat(char c, int n) {
+        StringBuilder b = new StringBuilder();
+        for (int i = 0; i < n; i++) b.append(c);
+        return b.toString();
+    }
+
+    private static void targetListJson() throws Exception {
+        List<Target> input = new ArrayList<>();
+        input.add(new Target("a1", "Phone notification", "notify", "Hello", "", true));
+        input.add(new Target("b2", "Open Telegram", "open", "org.telegram.messenger", "tg://openmessage", false));
+        input.add(new Target("c3", "GitSync sync", "gitsync", "1", "Sync from phone", true));
+        input.add(new Target("d4", "Broadcast", "broadcast", "com.example.WAKE", "com.example.app", true));
+        input.add(new Target("e5", "Tasker task", "tasker", "Wake Up", "", false));
+
+        String json = Target.listToJson(input);
+        List<Target> out = Target.listFromJson(json);
+        eq(out.size(), input.size(), "count round trip");
+        for (int i = 0; i < input.size(); i++) {
+            eq(out.get(i).id, input.get(i).id, "id " + i);
+            eq(out.get(i).name, input.get(i).name, "name " + i);
+            eq(out.get(i).type, input.get(i).type, "type " + i);
+            eq(out.get(i).value, input.get(i).value, "value " + i);
+            eq(out.get(i).extra, input.get(i).extra, "extra " + i);
+            eq(out.get(i).enabled, input.get(i).enabled, "enabled " + i);
+        }
+
+        eq(Target.listFromJson("[]").size(), 0, "empty list is allowed");
+        boolean bad = false;
+        try {
+            Target.listFromJson("[{\"name\":\"\",\"type\":\"notify\"}]");
+        } catch (Exception e) {
+            bad = true;
+        }
+        ok(bad, "invalid target in list rejected");
+
+        JSONArray tooMany = new JSONArray();
+        for (int i = 0; i < 21; i++) {
+            tooMany.put(new JSONObject().put("id", "id" + i).put("name", "N" + i).put("type", "notify").put("enabled", true));
+        }
+        bad = false;
+        try {
+            Target.listFromJson(tooMany.toString());
+        } catch (Exception e) {
+            bad = true;
+        }
+        ok(bad, "more than 20 targets rejected");
+    }
+
+    private static void targetSelection() {
+        List<Target> list = new ArrayList<>();
+        list.add(new Target("a", "Phone notification", "notify", "", "", true));
+        list.add(new Target("b", "GitSync sync", "gitsync", "", "", true));
+        list.add(new Target("c", "Open Telegram", "open", "org.telegram.messenger", "", false));
+        list.add(new Target("d", "Tasker task", "tasker", "Wake Up", "", true));
+
+        eq(Target.select(list, "all").size(), 3, "all returns only enabled");
+        eq(Target.select(list, "").size(), 3, "blank behaves as all");
+        eq(Target.select(list, "gitsync").size(), 1, "single word matches start of name");
+        eq(Target.select(list, "gitsync").get(0).id, "b", "right target matched");
+        eq(Target.select(list, "Open Telegram").size(), 0, "disabled target skipped");
+        eq(Target.select(list, "d").size(), 1, "id filter works");
+        eq(Target.select(list, "nothing").size(), 0, "unknown filter");
+        eq(Target.select(list, "git").size(), 0, "partial word does not match");
+    }
+
+    private static final class FakeHost implements BotEngine.Host {
+        long linked = 0;
+        int wakeCalls = 0;
+        String lastFilter = "";
+        String lastSource = "";
+        String wakeReply = "Woken 1 of 1 at 12:00.";
+        String status = "Wake Hub is listening.";
+
+        @Override
+        public long linkedChatId() {
+            return linked;
+        }
+
+        @Override
+        public void linkChat(long chatId) {
+            linked = chatId;
+        }
+
+        @Override
+        public String wake(String filter, String source) {
+            wakeCalls++;
+            lastFilter = filter;
+            lastSource = source;
+            return wakeReply;
+        }
+
+        @Override
+        public String describeStatus() {
+            return status;
+        }
+    }
+
+    private static void botPairing() {
+        FakeHost host = new FakeHost();
+        BotEngine engine = new BotEngine(host);
+
+        eq(engine.handleUpdate(0, "wake all"), null, "no chat id ignored");
+        eq(engine.handleUpdate(111, "hello"), null, "unlinked chatter ignored");
+        eq(engine.handleUpdate(111, "status"), null, "unlinked status ignored");
+        eq(engine.handleUpdate(111, "help"), null, "unlinked help ignored");
+        eq(host.linked, 0L, "not linked by non-wake");
+        eq(host.wakeCalls, 0, "no wake yet");
+
+        String reply = engine.handleUpdate(111, "wake all");
+        eq(host.linked, 111L, "first wake links the chat");
+        eq(host.wakeCalls, 1, "first wake runs once");
+        eq(host.lastFilter, "all", "first wake filter");
+        eq(host.lastSource, "telegram", "first wake source");
+        ok(reply != null && reply.startsWith("Linked this chat."), "first wake says it linked");
+        ok(reply != null && reply.contains("Woken 1 of 1"), "first wake includes result");
+
+        eq(engine.handleUpdate(222, "wake all"), null, "other chat ignored");
+        eq(engine.handleUpdate(222, "status"), null, "other chat status ignored");
+        eq(host.wakeCalls, 1, "other chat cannot wake");
+        eq(host.linked, 111L, "link unchanged by other chat");
+
+        String one = engine.handleUpdate(111, "wake gitsync");
+        eq(host.wakeCalls, 2, "linked chat can wake one");
+        eq(host.lastFilter, "gitsync", "one filter");
+        ok(one != null && one.contains("Woken 1 of 1"), "one reply");
+
+        eq(engine.handleUpdate(111, "status"), host.status, "status reply");
+        ok(engine.handleUpdate(111, "help").contains("wake all"), "help reply");
+        eq(engine.handleUpdate(111, "how are you"), null, "chatter after link ignored");
+        eq(host.wakeCalls, 2, "chatter did not wake");
+
+        FakeHost second = new FakeHost();
+        BotEngine engine2 = new BotEngine(second);
+        String pairedOne = engine2.handleUpdate(333, "wake GitSync");
+        eq(second.linked, 333L, "wake one can pair");
+        eq(second.lastFilter, "GitSync", "wake one pairing filter preserved");
+        ok(pairedOne != null && pairedOne.startsWith("Linked this chat."), "wake one pairing reply");
+    }
+
+    private static void telegramTokenShape() {
+        ok(TelegramClient.looksLikeToken("123456789:AAHdqTcvCH1vGWJxfSeofSAs0K5PALDsaw"), "normal token");
+        ok(!TelegramClient.looksLikeToken(""), "empty token");
+        ok(!TelegramClient.looksLikeToken("123:short"), "short token");
+        ok(!TelegramClient.looksLikeToken("abc:AAHdqTcvCH1vGWJxfSeofSAs0K5PALDsaw"), "non-numeric bot id");
+        ok(TelegramClient.looksLikeToken("  123456789:AAHdqTcvCH1vGWJxfSeofSAs0K5PALDsaw  "), "token with spaces");
+    }
+
+    private static byte[] readAll(InputStream in) throws IOException {
+        ByteArrayOutputStream out = new ByteArrayOutputStream();
+        byte[] buf = new byte[2048];
+        int n;
+        while ((n = in.read(buf)) != -1) out.write(buf, 0, n);
+        return out.toByteArray();
+    }
+
+    private static void telegramClient() throws Exception {
+        final String token = "123456789:AAHdqTcvCH1vGWJxfSeofSAs0K5PALDsaw";
+        final AtomicReference<String> lastPath = new AtomicReference<>();
+        final AtomicReference<String> lastBody = new AtomicReference<>();
+        final AtomicReference<String> lastMethod = new AtomicReference<>();
+
+        HttpServer server = HttpServer.create(new InetSocketAddress("127.0.0.1", 0), 0);
+        server.createContext("/bot" + token + "/getMe", exchange -> {
+            record(exchange, lastMethod, lastPath, lastBody);
+            respond(exchange, 200, "{\"ok\":true,\"result\":{\"id\":42,\"username\":\"wake_test_bot\"}}");
+        });
+        server.createContext("/bot" + token + "/getUpdates", exchange -> {
+            record(exchange, lastMethod, lastPath, lastBody);
+            if (Integer.parseInt(exchange.getRequestURI().getQuery() == null ? "0" : "0") == 1) { /* no-op */ }
+            respond(exchange, 200, "{\"ok\":true,\"result\":["
+                    + "{\"update_id\":700,\"message\":{\"message_id\":1,\"from\":{\"id\":111,\"is_bot\":false},\"chat\":{\"id\":111,\"type\":\"private\"},\"date\":1700000000,\"text\":\"wake all\"}},"
+                    + "{\"update_id\":701,\"message\":{\"message_id\":2,\"from\":{\"id\":999,\"is_bot\":true},\"chat\":{\"id\":999,\"type\":\"private\"},\"date\":1700000001,\"text\":\"bot echo\"}}"
+                    + "]}");
+        });
+        server.createContext("/bot" + token + "/sendMessage", exchange -> {
+            record(exchange, lastMethod, lastPath, lastBody);
+            respond(exchange, 200, "{\"ok\":true,\"result\":{\"message_id\":3}}");
+        });
+        server.createContext("/bot" + token + "/badJson", exchange -> {
+            record(exchange, lastMethod, lastPath, lastBody);
+            respond(exchange, 200, "not json");
+        });
+        server.start();
+        try {
+            int port = server.getAddress().getPort();
+            TelegramClient client = new TelegramClient(token, "http://127.0.0.1:" + port, 2000, 4000);
+
+            TelegramClient.BotInfo me = client.getMe();
+            eq(me.id, 42L, "bot id");
+            eq(me.username, "wake_test_bot", "bot username");
+            eq(lastMethod.get(), "POST", "getMe method");
+            ok(lastPath.get().endsWith("/getMe"), "getMe path");
+
+            List<TelegramClient.Update> updates = client.getUpdates(700, 1);
+            eq(updates.size(), 2, "two updates");
+            eq(updates.get(0).updateId, 700L, "update id");
+            eq(updates.get(0).chatId, 111L, "chat id");
+            eq(updates.get(0).text, "wake all", "update text");
+            eq(updates.get(0).fromBot, false, "user is not a bot");
+            eq(updates.get(1).fromBot, true, "bot flag read");
+            JSONObject body = new JSONObject(lastBody.get());
+            eq(body.getLong("offset"), 700L, "offset sent");
+            eq(body.getInt("timeout"), 1, "timeout sent");
+            eq(body.getJSONArray("allowed_updates").getString(0), "message", "allowed updates");
+            ok(lastPath.get().endsWith("/getUpdates"), "getUpdates path");
+
+            client.sendMessage(111L, "Woken 1 of 1.");
+            JSONObject sent = new JSONObject(lastBody.get());
+            eq(sent.getLong("chat_id"), 111L, "send chat id");
+            eq(sent.getString("text"), "Woken 1 of 1.", "send text");
+            ok(sent.getBoolean("disable_web_page_preview"), "preview disabled");
+            ok(lastPath.get().endsWith("/sendMessage"), "sendMessage path");
+        } finally {
+            server.stop(0);
+        }
+    }
+
+    private static void record(HttpExchange exchange, AtomicReference<String> method,
+                               AtomicReference<String> path, AtomicReference<String> body) throws IOException {
+        method.set(exchange.getRequestMethod());
+        path.set(exchange.getRequestURI().getPath());
+        body.set(new String(readAll(exchange.getRequestBody()), StandardCharsets.UTF_8));
+    }
+
+    private static void telegramErrors() throws Exception {
+        final String token = "987654321:BBHdqTcvCH1vGWJxfSeofSAs0K5PALDsaw";
+        HttpServer server = HttpServer.create(new InetSocketAddress("127.0.0.1", 0), 0);
+        server.createContext("/bot" + token + "/getMe", exchange -> {
+            readAll(exchange.getRequestBody());
+            respond(exchange, 401, "{\"ok\":false,\"error_code\":401,\"description\":\"Unauthorized\"}");
+        });
+        server.createContext("/bot" + token + "/getUpdates", exchange -> {
+            readAll(exchange.getRequestBody());
+            respond(exchange, 409, "{\"ok\":false,\"error_code\":409,\"description\":\"Conflict: terminated by other getUpdates request\"}");
+        });
+        server.createContext("/bot" + token + "/badJson", exchange -> {
+            readAll(exchange.getRequestBody());
+            respond(exchange, 200, "not json");
+        });
+        server.start();
+        try {
+            int port = server.getAddress().getPort();
+            TelegramClient client = new TelegramClient(token, "http://127.0.0.1:" + port, 2000, 3000);
+
+            boolean failed = false;
+            try {
+                client.getMe();
+            } catch (TelegramClient.ApiException e) {
+                failed = true;
+                eq(e.code, 401, "401 code");
+                eq(e.description, "Unauthorized", "description kept");
+                ok(!e.getMessage().contains(token), "error does not leak the token");
+                ok(!e.getMessage().contains("BBHdqTcv"), "error does not include token tail");
+            }
+            ok(failed, "401 should throw");
+
+            failed = false;
+            try {
+                client.getUpdates(0, 0);
+            } catch (TelegramClient.ApiException e) {
+                failed = true;
+                eq(e.code, 409, "409 code");
+                ok(e.description.startsWith("Conflict"), "409 description");
+            }
+            ok(failed, "409 should throw");
+
+            failed = false;
+            try {
+                // Unreachable port exercises IOException, not ApiException.
+                new TelegramClient(token, "http://127.0.0.1:1", 300, 300).getMe();
+            } catch (IOException e) {
+                failed = true;
+            } catch (TelegramClient.ApiException e) {
+                failed = true;
+            }
+            ok(failed, "offline port throws");
+        } finally {
+            server.stop(0);
+        }
+    }
+
+    private static void respond(HttpExchange exchange, int code, String body) throws IOException {
+        byte[] bytes = body.getBytes(StandardCharsets.UTF_8);
+        exchange.getResponseHeaders().set("Content-Type", "application/json; charset=utf-8");
+        exchange.sendResponseHeaders(code, bytes.length);
+        try (OutputStream out = exchange.getResponseBody()) {
+            out.write(bytes);
+        }
+    }
+}

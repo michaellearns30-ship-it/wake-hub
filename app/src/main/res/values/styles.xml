@@ -1,0 +1,14 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <style name="AppTheme" parent="android:Theme.Material.NoActionBar">
+        <item name="android:windowBackground">#0F120E</item>
+        <item name="android:statusBarColor">#0F120E</item>
+        <item name="android:navigationBarColor">#0F120E</item>
+        <item name="android:windowLightStatusBar">false</item>
+        <item name="android:windowLightNavigationBar">false</item>
+        <item name="android:colorAccent">#FFB24A</item>
+        <item name="android:textColorPrimary">#F5F0E4</item>
+        <item name="android:textColorSecondary">#A8AD9E</item>
+        <item name="android:windowActionModeOverlay">true</item>
+    </style>
+</resources>

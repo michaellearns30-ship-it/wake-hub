@@ -1,0 +1,16 @@
+<?xml version="1.0" encoding="utf-8"?>
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="108dp"
+    android:height="108dp"
+    android:viewportWidth="108"
+    android:viewportHeight="108">
+    <!-- A small sun inside the adaptive-icon safe zone. -->
+    <path
+        android:fillColor="#0F120E"
+        android:pathData="M54,54m-13.5,0a13.5,13.5 0,1 0,27 0a13.5,13.5 0,1 0,-27 0" />
+    <path
+        android:strokeColor="#0F120E"
+        android:strokeWidth="4.4"
+        android:strokeLineCap="round"
+        android:pathData="M54,24 L54,32.5 M54,75.5 L54,84 M24,54 L32.5,54 M75.5,54 L84,54 M32.8,32.8 L38.8,38.8 M69.2,69.2 L75.2,75.2 M75.2,32.8 L69.2,38.8 M38.8,69.2 L32.8,75.2" />
+</vector>
