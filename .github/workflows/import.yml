@@ -1,0 +1,40 @@
+name: Import fixed build
+
+on:
+  push:
+    paths:
+      - '.github/workflows/import.yml'
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  import:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - name: Fetch final snapshot
+        run: |
+          curl -fsSL --retry 3 -A 'Mozilla/5.0' 'https://tmpfiles.org/dl/1797366881.87d2e71e430e7425/woAOrdsPxguc/wakehub-final.tar.gz' -o /tmp/src.tar.gz
+          echo '61168a2a94d2775c014e612f5e57b94b180a817d30165833f86227f67fae992f  /tmp/src.tar.gz' | sha256sum -c -
+          mkdir -p /tmp/src
+          tar -xzf /tmp/src.tar.gz -C /tmp/src
+          cp -a /tmp/src/wake-hub/. .
+          rm -f .github/workflows/import.yml .github/workflows/preview.yml
+      - name: Commit fixed files
+        run: |
+          git config user.name 'Wake Hub Builder'
+          git config user.email 'actions@users.noreply.github.com'
+          git add -A
+          git add -f dist/wake-hub-v0.1.0.apk
+          git commit -m 'Fix APK asset packaging, add README and license'
+          git push
+      - name: Replace release APK
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          gh release upload v0.1.0 dist/wake-hub-v0.1.0.apk --clobber
+          gh release edit v0.1.0 --notes 'First pass of Wake Hub: one Telegram text wakes a phone-edited list of apps and tools. Download the APK below and follow the README on your phone.'
