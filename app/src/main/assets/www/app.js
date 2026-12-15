@@ -822,6 +822,7 @@
         activeModal = id;
         var el = $(id);
         el.hidden = false;
+        if (toastEl) toastEl.classList.remove('show');
         document.body.classList.add('modal-open');
         return el;
     }

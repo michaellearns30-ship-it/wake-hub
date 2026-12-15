@@ -45,7 +45,8 @@ echo "2/7 aapt2 link"
   "$BUILD/res.zip"
 
 echo "3/7 add local page assets"
-(cd "$SRC/assets" && zip -q -r "$BUILD/base.apk" .)
+# Zip from the source root so the APK paths start with assets/www/.
+(cd "$SRC" && zip -q -r "$BUILD/base.apk" assets)
 
 echo "4/7 javac"
 "$JAVA_HOME/bin/javac" --release 11 -encoding UTF-8 -classpath "$PLATFORM" -d "$BUILD/classes" \
