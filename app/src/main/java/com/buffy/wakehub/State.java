@@ -47,6 +47,7 @@ public final class State {
             boolean allowNotifications = Phone.notificationsAllowed(app);
             boolean allowOverlay = Phone.overlayAllowed(app);
             boolean allowBattery = Phone.batteryIgnored(app);
+            boolean allowAccessibility = Phone.accessibilityEnabled(app);
 
             root.put("preview", false);
             root.put("version", versionName(app));
@@ -64,11 +65,13 @@ public final class State {
             permissions.put("notifications", allowNotifications);
             permissions.put("overlay", allowOverlay);
             permissions.put("battery", allowBattery);
+            permissions.put("accessibility", allowAccessibility);
             root.put("permissions", permissions);
 
             List<Target> targets = Store.targets(app);
             JSONArray targetArray = new JSONArray();
             boolean needsOverlay = false;
+            boolean needsHelper = false;
             int enabledCount = 0;
             for (Target t : targets) {
                 JSONObject o = t.toJson();
@@ -93,6 +96,10 @@ public final class State {
                         ready = Phone.taskerPackage(app) != null;
                         readiness = ready ? "Tasker installed" : "Tasker not installed";
                         break;
+                    case Target.TYPE_FREEBUFF:
+                        ready = allowAccessibility;
+                        readiness = ready ? "Helper on" : "Helper off";
+                        break;
                     case Target.TYPE_BROADCAST:
                     default:
                         ready = true;
@@ -105,11 +112,13 @@ public final class State {
                 if (t.enabled) {
                     enabledCount++;
                     if (Target.TYPE_OPEN.equals(t.type) && !allowOverlay) needsOverlay = true;
+                    if (Target.TYPE_FREEBUFF.equals(t.type) && !allowAccessibility) needsHelper = true;
                 }
             }
             root.put("targets", targetArray);
             root.put("enabledCount", enabledCount);
             root.put("needsOverlay", needsOverlay);
+            root.put("needsHelper", needsHelper);
 
             String rawWake = Store.lastWake(app);
             if (rawWake != null) {

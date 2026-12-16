@@ -1,4 +1,6 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
     <string name="app_name">Wake Hub</string>
+    <string name="helper_label">Wake Hub Freebuff helper</string>
+    <string name="helper_description">Lets Wake Hub type your wake words into Freebuff and tap Send. Wake Hub only reads the Freebuff screen when a wake sends words.</string>
 </resources>

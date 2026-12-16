@@ -2,6 +2,7 @@ package com.buffy.wakehub;
 
 import android.Manifest;
 import android.app.NotificationManager;
+import android.content.ComponentName;
 import android.content.Context;
 import android.content.pm.PackageManager;
 import android.os.Build;
@@ -35,6 +36,29 @@ public final class Phone {
     public static boolean batteryIgnored(Context c) {
         PowerManager pm = (PowerManager) c.getSystemService(Context.POWER_SERVICE);
         return pm != null && pm.isIgnoringBatteryOptimizations(c.getPackageName());
+    }
+
+    /** True when the Freebuff helper service is switched on and connected. */
+    public static boolean accessibilityEnabled(Context c) {
+        if (FreebuffAccessibilityService.isConnected()) return true;
+        try {
+            int enabled = Settings.Secure.getInt(c.getContentResolver(),
+                    Settings.Secure.ACCESSIBILITY_ENABLED, 0);
+            if (enabled != 1) return false;
+            String list = Settings.Secure.getString(c.getContentResolver(),
+                    Settings.Secure.ENABLED_ACCESSIBILITY_SERVICES);
+            if (list == null) return false;
+            String full = new ComponentName(c, FreebuffAccessibilityService.class).flattenToString();
+            String shortName = c.getPackageName() + "/."
+                    + FreebuffAccessibilityService.class.getSimpleName();
+            for (String item : list.split(":")) {
+                String s = item.trim();
+                if (s.equalsIgnoreCase(full) || s.equalsIgnoreCase(shortName)) return true;
+            }
+        } catch (Exception ignored) {
+            // The phone did not share the accessibility setting.
+        }
+        return false;
     }
 
     public static boolean packageInstalled(Context c, String pkg) {

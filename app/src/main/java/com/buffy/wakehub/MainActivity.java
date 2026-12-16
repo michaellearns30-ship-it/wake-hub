@@ -154,6 +154,8 @@ public class MainActivity extends Activity {
                 } else {
                     openNotificationSettings();
                 }
+            } else if ("accessibility".equals(kind)) {
+                openAccessibilitySettings();
             }
         });
     }
@@ -188,6 +190,23 @@ public class MainActivity extends Activity {
         try {
             startActivity(new Intent(Settings.ACTION_APP_NOTIFICATION_SETTINGS)
                     .putExtra(Settings.EXTRA_APP_PACKAGE, getPackageName()));
+        } catch (Exception e) {
+            openAppDetails();
+        }
+    }
+
+    private void openAccessibilitySettings() {
+        try {
+            Intent direct = new Intent("android.settings.ACCESSIBILITY_DETAILS_SETTINGS");
+            direct.putExtra("android.intent.extra.COMPONENT_NAME",
+                    new android.content.ComponentName(this, FreebuffAccessibilityService.class));
+            startActivity(direct);
+            return;
+        } catch (Exception ignored) {
+            // Some phones do not have the per-service page. Open the main list.
+        }
+        try {
+            startActivity(new Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS));
         } catch (Exception e) {
             openAppDetails();
         }

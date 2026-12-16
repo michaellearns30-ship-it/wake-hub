@@ -2,6 +2,7 @@ package com.buffy.wakehub.tests;
 
 import com.buffy.wakehub.core.BotEngine;
 import com.buffy.wakehub.core.Command;
+import com.buffy.wakehub.core.FreebuffPlan;
 import com.buffy.wakehub.core.OpenPlan;
 import com.buffy.wakehub.core.Target;
 import com.buffy.wakehub.core.TelegramClient;
@@ -44,6 +45,8 @@ public final class TestMain {
         run("open app error text", TestMain::openErrorText);
         run("open app check lines", TestMain::openCheckLines);
         run("telegram preset package pick", TestMain::telegramPresetPick);
+        run("freebuff words and send hints", TestMain::freebuffWords);
+        run("freebuff preset and service declaration", TestMain::freebuffPresetAndService);
         run("manifest app visibility", TestMain::manifestVisibility);
 
         System.out.println();
@@ -87,6 +90,22 @@ public final class TestMain {
         eq(Command.parse("wake gitsync").kind, Command.Kind.WAKE_ONE, "wake one");
         eq(Command.parse("wake gitsync").filter, "gitsync", "wake one filter");
         eq(Command.parse("wake Open Telegram").filter, "Open Telegram", "wake name with space");
+        Command words = Command.parse("wake buffy: check the school email");
+        eq(words.kind, Command.Kind.WAKE_ONE, "wake with words kind");
+        eq(words.filter, "buffy", "wake with words filter");
+        eq(words.message, "check the school email", "wake with words message");
+        Command allWords = Command.parse("wake all: check the school email");
+        eq(allWords.kind, Command.Kind.WAKE_ALL, "wake all with words kind");
+        eq(allWords.filter, "all", "wake all with words filter");
+        eq(allWords.message, "check the school email", "wake all with words message");
+        eq(Command.parse("wake Buffy: note: buy milk").filter, "Buffy", "colon in words filter");
+        eq(Command.parse("wake Buffy: note: buy milk").message, "note: buy milk", "colon in words message");
+        eq(Command.parse("wake buffy :  hi   there").message, "hi there", "spaces around colon");
+        eq(Command.parse("wake buffy:").kind, Command.Kind.WAKE_ONE, "empty words still wake one");
+        eq(Command.parse("wake buffy:").message, "", "empty words message");
+        eq(Command.parse("wake buffy").message, "", "plain wake has no words");
+        eq(Command.parse("hello there").message, "", "chatter has no words");
+        ok(Command.helpText().contains("wake <name>: <words>"), "help mentions words");
         eq(Command.parse("status").kind, Command.Kind.STATUS, "status");
         eq(Command.parse("/status").kind, Command.Kind.STATUS, "slash status");
         eq(Command.parse("help").kind, Command.Kind.HELP, "help");
@@ -99,7 +118,7 @@ public final class TestMain {
 
     private static void targetValidation() {
         List<Target> defaults = Target.defaults();
-        eq(defaults.size(), 4, "four default targets");
+        eq(defaults.size(), 5, "five default targets");
         eq(defaults.get(0).type, Target.TYPE_NOTIFY, "default notification");
         eq(defaults.get(1).type, Target.TYPE_GITSYNC, "default gitsync");
         ok(!defaults.get(1).id.isEmpty(), "id present");
@@ -118,6 +137,9 @@ public final class TestMain {
         ok(new Target("", "Wake", "broadcast", "bad action", "", true).validate() != null, "bad action rejected");
         ok(new Target("", "Wake", "broadcast", "com.example.WAKE", "not a package", true).validate() != null, "bad limit package rejected");
         ok(new Target("", "Long", "notify", repeat('a', 301), "", true).validate() != null, "long text rejected");
+        eq(new Target("", "Buffy", "freebuff", "com.freebuff.app", "check the school email", true).validate(), null, "freebuff target valid");
+        eq(new Target("", "Buffy", "freebuff", "com.freebuff.app", "", true).validate(), null, "freebuff default words optional");
+        ok(new Target("", "Buffy", "freebuff", "not a package", "", true).validate() != null, "bad freebuff package rejected");
     }
 
     private static String repeat(char c, int n) {
@@ -190,6 +212,7 @@ public final class TestMain {
         int wakeCalls = 0;
         String lastFilter = "";
         String lastSource = "";
+        String lastMessage = "";
         String wakeReply = "Woken 1 of 1 at 12:00.";
         String status = "Wake Hub is listening.";
 
@@ -204,10 +227,11 @@ public final class TestMain {
         }
 
         @Override
-        public String wake(String filter, String source) {
+        public String wake(String filter, String source, String message) {
             wakeCalls++;
             lastFilter = filter;
             lastSource = source;
+            lastMessage = message == null ? "" : message;
             return wakeReply;
         }
 
@@ -250,6 +274,19 @@ public final class TestMain {
         ok(engine.handleUpdate(111, "help").contains("wake all"), "help reply");
         eq(engine.handleUpdate(111, "how are you"), null, "chatter after link ignored");
         eq(host.wakeCalls, 2, "chatter did not wake");
+
+        String withWords = engine.handleUpdate(111, "wake buffy: check the school email");
+        eq(host.wakeCalls, 3, "wake with words runs");
+        eq(host.lastFilter, "buffy", "wake with words filter passed");
+        eq(host.lastMessage, "check the school email", "wake words passed to runner");
+        ok(withWords != null && withWords.contains("Woken 1 of 1"), "wake with words reply");
+
+        engine.handleUpdate(111, "wake all: send the report");
+        eq(host.lastFilter, "all", "wake all words filter");
+        eq(host.lastMessage, "send the report", "wake all words passed");
+
+        engine.handleUpdate(111, "status");
+        eq(host.wakeCalls, 4, "status does not wake");
 
         FakeHost second = new FakeHost();
         BotEngine engine2 = new BotEngine(second);
@@ -453,10 +490,59 @@ public final class TestMain {
         eq(OpenPlan.pickTelegramPackage(false, false), "org.telegram.messenger", "standard kept when none visible");
 
         List<Target> web = Target.defaults("org.telegram.messenger.web");
-        eq(web.size(), 4, "four presets");
+        eq(web.size(), 5, "five presets");
         eq(web.get(2).id, "telegram-open", "telegram preset id");
         eq(web.get(2).value, "org.telegram.messenger.web", "preset uses visible web package");
         eq(Target.defaults().get(2).value, "org.telegram.messenger", "default preset stays standard");
+    }
+
+    private static void freebuffWords() {
+        eq(FreebuffPlan.resolveWords("check the school email", "fallback"), "check the school email", "wake words win");
+        eq(FreebuffPlan.resolveWords("  ", "default words"), "default words", "default words used when wake is blank");
+        eq(FreebuffPlan.resolveWords("", ""), "", "no words when both blank");
+        eq(FreebuffPlan.resolveWords(null, null), "", "null words are blank");
+        eq(FreebuffPlan.resolveWords("a\n b", ""), "a b", "words on one line");
+        ok(FreebuffPlan.resolveWords(repeat('a', 400), "").length() <= FreebuffPlan.MAX_WORDS, "long words trimmed");
+        eq(FreebuffPlan.sentText("check the school email"), "Sent to Freebuff: check the school email", "sent line");
+
+        ok(FreebuffPlan.isSendHint("Send"), "Send label");
+        ok(FreebuffPlan.isSendHint("SEND"), "Send label upper case");
+        ok(FreebuffPlan.isSendHint("Send message"), "Send message label");
+        ok(FreebuffPlan.isSendHint("send-message"), "send-message label");
+        ok(FreebuffPlan.isSendHint("com.freebuff.app:id/send_button"), "send_button id");
+        ok(FreebuffPlan.isSendHint("btn_send"), "btn_send id");
+        ok(FreebuffPlan.isSendHint("submit"), "submit label");
+        ok(!FreebuffPlan.isSendHint("Settings"), "settings is not send");
+        ok(!FreebuffPlan.isSendHint("Attach file"), "attach is not send");
+        ok(!FreebuffPlan.isSendHint("messages"), "messages is not send");
+        ok(!FreebuffPlan.isSendHint(""), "blank is not send");
+
+        ok(FreebuffPlan.looksEditableClass("android.widget.EditText"), "EditText class");
+        ok(FreebuffPlan.looksEditableClass("android.widget.MultiAutoCompleteTextView"), "AutoComplete class");
+        ok(!FreebuffPlan.looksEditableClass("android.widget.Button"), "Button is not editable");
+    }
+
+    private static void freebuffPresetAndService() throws Exception {
+        List<Target> presets = Target.defaults();
+        Target buffy = presets.get(4);
+        eq(buffy.id, "freebuff-send", "freebuff preset id");
+        eq(buffy.name, "Buffy", "freebuff preset name");
+        eq(buffy.type, Target.TYPE_FREEBUFF, "freebuff preset type");
+        eq(buffy.value, "com.freebuff.app", "freebuff preset package");
+        eq(buffy.enabled, false, "freebuff preset starts off");
+        eq(buffy.validate(), null, "freebuff preset valid");
+
+        String root = System.getProperty("wakehub.root", ".");
+        Path manifest = Paths.get(root, "app", "src", "main", "AndroidManifest.xml");
+        String x = new String(Files.readAllBytes(manifest), StandardCharsets.UTF_8);
+        ok(x.contains("com.buffy.wakehub.FreebuffAccessibilityService") || x.contains(".FreebuffAccessibilityService"), "helper service declared");
+        ok(x.contains("android.permission.BIND_ACCESSIBILITY_SERVICE"), "helper permission declared");
+        ok(x.contains("@xml/accessibility_service_config"), "helper config linked");
+        ok(x.contains("com.freebuff.app"), "Freebuff package query kept");
+        Path config = Paths.get(root, "app", "src", "main", "res", "xml", "accessibility_service_config.xml");
+        String cfg = new String(Files.readAllBytes(config), StandardCharsets.UTF_8);
+        ok(cfg.contains("android:packageNames=\"com.freebuff.app\""), "helper limited to Freebuff package");
+        ok(cfg.contains("android:canRetrieveWindowContent=\"true\""), "helper can read Freebuff screen");
     }
 
     private static void manifestVisibility() throws Exception {

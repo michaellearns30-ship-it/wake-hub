@@ -912,6 +912,11 @@ h1 .accent {
     color: var(--coral);
 }
 
+.type-freebuff {
+    background: var(--mint-soft);
+    color: var(--mint);
+}
+
 .target-copy {
     flex: 1;
     min-width: 0;

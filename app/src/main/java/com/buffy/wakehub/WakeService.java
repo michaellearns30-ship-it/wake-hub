@@ -237,8 +237,8 @@ public class WakeService extends Service {
         }
 
         @Override
-        public String wake(String filter, String source) {
-            return WakeRunner.wakeNowSync(WakeService.this.getApplicationContext(), filter, source);
+        public String wake(String filter, String source, String message) {
+            return WakeRunner.wakeNowSync(WakeService.this.getApplicationContext(), filter, message, source);
         }
 
         @Override

@@ -12,7 +12,7 @@ public final class BotEngine {
         void linkChat(long chatId);
 
         /** Runs enabled targets and returns a plain summary. */
-        String wake(String filter, String source);
+        String wake(String filter, String source, String message);
 
         /** Returns a plain status summary for the linked chat. */
         String describeStatus();
@@ -37,14 +37,14 @@ public final class BotEngine {
         if (linked == 0) {
             if (!command.isWake()) return null;
             host.linkChat(chatId);
-            return "Linked this chat.\n\n" + host.wake(command.filter, "telegram");
+            return "Linked this chat.\n\n" + host.wake(command.filter, "telegram", command.message);
         }
         if (chatId != linked) return null;
 
         switch (command.kind) {
             case WAKE_ALL:
             case WAKE_ONE:
-                return host.wake(command.filter, "telegram");
+                return host.wake(command.filter, "telegram", command.message);
             case STATUS:
                 return host.describeStatus();
             case HELP:

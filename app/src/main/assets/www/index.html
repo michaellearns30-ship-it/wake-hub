@@ -170,6 +170,7 @@
                         <option value="open">Open an app</option>
                         <option value="tasker">Run a Tasker task</option>
                         <option value="broadcast">Send an Android broadcast</option>
+                        <option value="freebuff">Send to Freebuff</option>
                     </select>
                 </div>
             </div>
@@ -190,6 +191,11 @@
                 <button class="btn ghost small" type="button" data-action="check-open" data-source="editor">Check</button>
                 <p class="help">Runs a dry test. It does not open the app.</p>
                 <div class="check-result" id="openCheckResult" hidden></div>
+            </div>
+
+            <div class="check-block" id="helperBlock" hidden>
+                <p class="help" id="helperHelp"></p>
+                <button class="btn ghost small" type="button" data-action="open-permission" data-kind="accessibility" id="helperBtn">Turn on helper</button>
             </div>
 
             <div class="form-row">

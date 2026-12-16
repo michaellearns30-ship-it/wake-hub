@@ -27,6 +27,7 @@
             <category android:name="android.intent.category.BROWSABLE" />
         </intent>
         <package android:name="com.viscouspot.gitsync" />
+        <package android:name="com.freebuff.app" />
         <package android:name="net.dinglisch.android.taskerm" />
         <package android:name="net.dinglisch.android.tasker" />
         <package android:name="net.dinglisch.android.taskercupcake" />
@@ -61,6 +62,19 @@
             <property
                 android:name="android.app.PROPERTY_SPECIAL_USE_FGS_SUBTYPE"
                 android:value="Keeps the user's Telegram bot connection open so wake commands run on the phone." />
+        </service>
+
+        <service
+            android:name=".FreebuffAccessibilityService"
+            android:exported="true"
+            android:label="@string/helper_label"
+            android:permission="android.permission.BIND_ACCESSIBILITY_SERVICE">
+            <intent-filter>
+                <action android:name="android.accessibilityservice.AccessibilityService" />
+            </intent-filter>
+            <meta-data
+                android:name="android.accessibilityservice"
+                android:resource="@xml/accessibility_service_config" />
         </service>
 
         <receiver

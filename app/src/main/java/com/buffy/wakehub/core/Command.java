@@ -8,10 +8,13 @@ public final class Command {
 
     public final Kind kind;
     public final String filter;
+    /** Words after a colon, for a Freebuff target. Empty when there are none. */
+    public final String message;
 
-    private Command(Kind kind, String filter) {
+    private Command(Kind kind, String filter, String message) {
         this.kind = kind;
         this.filter = filter;
+        this.message = message == null ? "" : message;
     }
 
     public boolean isWake() {
@@ -20,7 +23,7 @@ public final class Command {
 
     public static Command parse(String raw) {
         String text = raw == null ? "" : raw.trim().replaceAll("\\s+", " ");
-        if (text.isEmpty()) return new Command(Kind.NONE, "");
+        if (text.isEmpty()) return new Command(Kind.NONE, "", "");
         String[] parts = text.split(" ");
         String first = parts[0].toLowerCase(Locale.ROOT);
         if (first.startsWith("/")) first = first.substring(1);
@@ -28,24 +31,34 @@ public final class Command {
         if (at >= 0) first = first.substring(0, at);
 
         if (first.equals("wake")) {
-            if (parts.length == 1) return new Command(Kind.WAKE_ALL, "all");
-            String second = parts[1].toLowerCase(Locale.ROOT);
-            if (parts.length == 2 && second.equals("all")) {
-                return new Command(Kind.WAKE_ALL, "all");
+            String rest = text.substring(parts[0].length()).trim();
+            String head = rest;
+            String message = "";
+            int colon = rest.indexOf(':');
+            if (colon >= 0) {
+                String before = rest.substring(0, colon).trim();
+                String after = rest.substring(colon + 1).trim();
+                if (!before.isEmpty()) {
+                    head = before;
+                    message = after;
+                }
             }
-            StringBuilder filter = new StringBuilder(parts[1]);
-            for (int i = 2; i < parts.length; i++) filter.append(' ').append(parts[i]);
-            return new Command(Kind.WAKE_ONE, filter.toString());
+            if (head.isEmpty() || head.equalsIgnoreCase("all")) {
+                return new Command(Kind.WAKE_ALL, "all", message);
+            }
+            return new Command(Kind.WAKE_ONE, head, message);
         }
-        if (first.equals("status")) return new Command(Kind.STATUS, "");
-        if (first.equals("help") || first.equals("start")) return new Command(Kind.HELP, "");
-        return new Command(Kind.NONE, "");
+        if (first.equals("status")) return new Command(Kind.STATUS, "", "");
+        if (first.equals("help") || first.equals("start")) return new Command(Kind.HELP, "", "");
+        return new Command(Kind.NONE, "", "");
     }
 
     public static String helpText() {
         return "Wake Hub commands:\n"
                 + "wake all - wake every enabled target\n"
                 + "wake <name> - wake one, for example: wake gitsync\n"
+                + "wake <name>: <words> - wake one and send the words to Freebuff, for example: wake buffy: check the school email\n"
+                + "wake all: <words> - wake every target and send the words to Freebuff\n"
                 + "status - show the listener and the last wake\n\n"
                 + "The list is edited in the Wake Hub app.";
     }

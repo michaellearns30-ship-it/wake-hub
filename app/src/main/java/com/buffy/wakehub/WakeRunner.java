@@ -13,6 +13,7 @@ import android.content.pm.ResolveInfo;
 import android.net.Uri;
 import android.os.Build;
 
+import com.buffy.wakehub.core.FreebuffPlan;
 import com.buffy.wakehub.core.OpenPlan;
 import com.buffy.wakehub.core.Target;
 
@@ -84,8 +85,13 @@ public final class WakeRunner {
      * background thread. Returns a plain multi-line summary for a Telegram reply.
      */
     public static String wakeNowSync(Context c, String filter, String source) {
+        return wakeNowSync(c, filter, "", source);
+    }
+
+    public static String wakeNowSync(Context c, String filter, String message, String source) {
         synchronized (LOCK) {
             Context app = c.getApplicationContext();
+            String cleanMessage = Target.clean(message);
             long now = System.currentTimeMillis();
             String time = formatTime(now);
             String cleanFilter = Target.clean(filter);
@@ -99,7 +105,7 @@ public final class WakeRunner {
 
             for (int i = 0; i < selected.size(); i++) {
                 Target target = selected.get(i);
-                Result r = execute(app, target, source);
+                Result r = execute(app, target, cleanMessage, source);
                 if (r.ok) okCount++;
                 results.put(r.toJson());
                 lines.add((r.ok ? "✓ " : "✗ ") + target.name + " — " + r.message);
@@ -163,10 +169,11 @@ public final class WakeRunner {
             b.append("Last wake: none yet.\n");
         }
         b.append("Switched on: ").append(enabled.isEmpty() ? "none" : join(enabled, ", ")).append('.');
+        b.append("\nFreebuff helper: ").append(Phone.accessibilityEnabled(app) ? "on." : "off.");
         return b.toString();
     }
 
-    private static Result execute(Context c, Target t, String source) {
+    private static Result execute(Context c, Target t, String message, String source) {
         try {
             switch (t.type) {
                 case Target.TYPE_NOTIFY:
@@ -179,6 +186,8 @@ public final class WakeRunner {
                     return runTasker(c, t);
                 case Target.TYPE_BROADCAST:
                     return sendBroadcastIntent(c, t);
+                case Target.TYPE_FREEBUFF:
+                    return sendToFreebuff(c, t, message, source);
                 default:
                     return new Result(t, false, "Unknown action type.");
             }
@@ -366,6 +375,25 @@ public final class WakeRunner {
             // The phone did not list its apps.
         }
         return out;
+    }
+
+    private static Result sendToFreebuff(Context c, Target t, String message, String source) {
+        String pkg = t.value.isEmpty() ? FreebuffPlan.PACKAGE : t.value;
+        String words = FreebuffPlan.resolveWords(message, t.extra);
+        if (!words.isEmpty() && !FreebuffAccessibilityService.isConnected()) {
+            return new Result(t, false,
+                    "Could not send. Turn on the Wake Hub helper in Accessibility settings.");
+        }
+        Result opened = openApp(c,
+                new Target(t.id, t.name, Target.TYPE_OPEN, pkg, "", true), source);
+        if (!opened.ok) return new Result(t, false, opened.message);
+        if (words.isEmpty()) {
+            return new Result(t, true, "Opened Freebuff. No words to send.");
+        }
+        FreebuffAccessibilityService.Delivery delivery =
+                FreebuffAccessibilityService.deliver(pkg, words);
+        if (delivery.ok) return new Result(t, true, delivery.message);
+        return new Result(t, false, "Could not send. " + delivery.message);
     }
 
     private static Result pokeGitSync(Context c, Target t) {

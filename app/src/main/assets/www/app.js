@@ -6,7 +6,8 @@
         notify: 'Phone notification',
         open: 'Open an app',
         tasker: 'Run a Tasker task',
-        broadcast: 'Send an Android broadcast'
+        broadcast: 'Send an Android broadcast',
+        freebuff: 'Send to Freebuff'
     };
 
     var FIELD_SPECS = {
@@ -53,6 +54,16 @@
             extraLabel: 'Limit to package (optional)',
             extraPlaceholder: 'e.g. com.example.app',
             extraHelp: 'Leave blank for any app listening. Set a package to send only to that app.'
+        },
+        freebuff: {
+            valueLabel: 'App package name',
+            placeholder: 'com.freebuff.app',
+            help: 'Freebuff is com.freebuff.app. Leave this as it is unless the package name changes.',
+            inputmode: 'text',
+            extra: true,
+            extraLabel: 'Default words (optional)',
+            extraPlaceholder: 'Leave blank to use the words after the colon',
+            extraHelp: 'Used when a wake has no words after the colon. Example text: wake buffy: check the school email'
         }
     };
 
@@ -136,6 +147,9 @@
     var closeSettingsBtn = $('closeSettingsBtn');
     var openCheckWrap = $('openCheckWrap');
     var openCheckResult = $('openCheckResult');
+    var helperBlock = $('helperBlock');
+    var helperHelp = $('helperHelp');
+    var helperBtn = $('helperBtn');
 
     // ---------------------------------------------------------------------
     // Browser preview. Used only when the native WakeHub bridge is absent.
@@ -147,7 +161,7 @@
         var installedApps = { gitsync: true, telegram: true, tasker: false };
         var pv = {
             preview: true,
-            version: '0.1.3',
+            version: '0.2.0',
             tokenSet: true,
             tokenHint: '••••7kQ2',
             botUsername: 'wake_hub_demo_bot',
@@ -157,12 +171,13 @@
             status: 'listening',
             detail: 'Linked. Send "wake all" any time.',
             lastPollAt: 0,
-            permissions: { notifications: true, overlay: true, battery: true },
+            permissions: { notifications: true, overlay: true, battery: true, accessibility: true },
             targets: [
                 { id: 'phone-notification', name: 'Phone notification', type: 'notify', value: 'Wake Hub is awake.', extra: '', enabled: true },
                 { id: 'gitsync-sync', name: 'GitSync sync', type: 'gitsync', value: '', extra: '', enabled: true },
                 { id: 'telegram-open', name: 'Open Telegram', type: 'open', value: 'org.telegram.messenger', extra: '', enabled: false },
-                { id: 'tasker-task', name: 'Tasker task', type: 'tasker', value: 'Wake Up', extra: '', enabled: false }
+                { id: 'tasker-task', name: 'Tasker task', type: 'tasker', value: 'Wake Up', extra: '', enabled: false },
+                { id: 'freebuff-send', name: 'Buffy', type: 'freebuff', value: 'com.freebuff.app', extra: '', enabled: false }
             ],
             lastWake: null
         };
@@ -175,11 +190,12 @@
             pv.serviceRunning = false;
             pv.status = 'no_token';
             pv.detail = 'Add your Telegram bot token to start.';
-            pv.permissions = { notifications: false, overlay: false, battery: false };
+            pv.permissions = { notifications: false, overlay: false, battery: false, accessibility: false };
         } else if (mode === 'reliability') {
             pv.targets[2].enabled = true;
             pv.permissions.overlay = false;
             pv.permissions.battery = false;
+            pv.permissions.accessibility = false;
         }
 
         function readyInstalled(pkg) {
@@ -188,6 +204,7 @@
 
         function recompute() {
             var needsOverlay = false;
+            var needsHelper = false;
             var enabledCount = 0;
             pv.targets.forEach(function (t) {
                 if (t.enabled) enabledCount++;
@@ -204,6 +221,10 @@
                 } else if (t.type === 'tasker') {
                     t.ready = installedApps.tasker;
                     t.readiness = t.ready ? 'Tasker installed' : 'Tasker not installed';
+                } else if (t.type === 'freebuff') {
+                    t.ready = !!pv.permissions.accessibility;
+                    t.readiness = t.ready ? 'Helper on' : 'Helper off';
+                    if (t.enabled && !pv.permissions.accessibility) needsHelper = true;
                 } else {
                     t.ready = true;
                     t.readiness = 'Ready';
@@ -211,6 +232,7 @@
             });
             pv.enabledCount = enabledCount;
             pv.needsOverlay = needsOverlay;
+            pv.needsHelper = needsHelper;
         }
 
         function snapshot() {
@@ -234,6 +256,9 @@
                     }
                     return 'Could not open. ' + reason;
                 }
+                if (t.type === 'freebuff') {
+                    return 'Could not send. Turn on the Wake Hub helper in Accessibility settings.';
+                }
                 return 'Could not run.';
             }
             if (t.type === 'notify') return 'Notification shown.';
@@ -242,6 +267,9 @@
                 ? 'Working. Opened with the deep link.'
                 : 'Working. Opened with the launch intent.';
             if (t.type === 'tasker') return 'Sent task "' + t.value + '" to Tasker.';
+            if (t.type === 'freebuff') return t.extra
+                ? 'Sent to Freebuff: ' + t.extra
+                : 'Opened Freebuff. No words to send.';
             return 'Broadcast sent.';
         }
 
@@ -342,6 +370,7 @@
                     else if (t.type === 'gitsync') ok = !!installedApps.gitsync;
                     else if (t.type === 'open') ok = readyInstalled(t.value);
                     else if (t.type === 'tasker') ok = !!installedApps.tasker;
+                    else if (t.type === 'freebuff') ok = !!pv.permissions.accessibility;
                     return { id: t.id, name: t.name, type: t.type, ok: ok, message: previewMessage(t, ok) };
                 });
                 var okCount = results.filter(function (r) { return r.ok; }).length;
@@ -399,7 +428,7 @@
                 });
             },
             openPermission: function (kind) {
-                if (kind === 'notifications' || kind === 'overlay' || kind === 'battery') {
+                if (kind === 'notifications' || kind === 'overlay' || kind === 'battery' || kind === 'accessibility') {
                     pv.permissions[kind] = true;
                 }
                 return snapshot();
@@ -438,6 +467,7 @@
     }
 
     function iconFor(type) {
+        if (type === 'freebuff') return ICONS.send;
         return ICONS[type] || ICONS.notify;
     }
 
@@ -457,6 +487,8 @@
                 return 'Tasker task "' + t.value + '"';
             case 'broadcast':
                 return 'Broadcast ' + t.value + (t.extra ? ' to ' + t.extra : '');
+            case 'freebuff':
+                return 'Opens Freebuff and sends the wake words' + (t.extra ? ' · default words set' : '');
             default:
                 return t.type || '';
         }
@@ -515,6 +547,9 @@
         if (t.type === 'broadcast') {
             if (!ACTION_RE.test(t.value)) return 'Enter a broadcast action like com.example.WAKE.';
             if (t.extra && !PACKAGE_RE.test(t.extra)) return 'The package must look like com.example.app, or be blank.';
+        }
+        if (t.type === 'freebuff' && !PACKAGE_RE.test(t.value)) {
+            return 'Enter an app package like com.freebuff.app.';
         }
         return null;
     }
@@ -698,6 +733,7 @@
         updateWakeButton();
         versionText.textContent = state.version ? 'v' + state.version : '';
         if (activeModal === 'settingsModal') renderSettingsDynamic();
+        if (activeModal === 'targetModal') updateHelperBlock();
     }
 
     function renderHeroMeta() {
@@ -766,6 +802,9 @@
         if (s.needsOverlay && !p.overlay) {
             rows.push({ kind: 'overlay', icon: ICONS.layers, title: 'Display over other apps', text: 'Lets Wake Hub open apps when a Telegram text arrives.' });
         }
+        if (s.needsHelper && !p.accessibility) {
+            rows.push({ kind: 'accessibility', icon: ICONS.send, title: 'Turn on the Freebuff helper', text: 'Lets Wake Hub type your words into Freebuff and tap Send.' });
+        }
         if (!p.battery) {
             rows.push({ kind: 'battery', icon: ICONS.battery, title: 'Keep the listener awake', text: 'Stop Android from putting Wake Hub to sleep in the background.' });
         }
@@ -831,10 +870,10 @@
                 + '</span>'
                 + '</button>'
                 + '<span class="target-tail">'
-                + (t.type === 'open' ? '<button class="check-mini" type="button" data-action="check-open" data-source="list" data-id="' + id + '" aria-label="Check ' + name + '">Check</button>' : '')
+                + (t.type === 'open' || t.type === 'freebuff' ? '<button class="check-mini" type="button" data-action="check-open" data-source="list" data-id="' + id + '" aria-label="Check ' + name + '">Check</button>' : '')
                 + '<button class="switch' + (t.enabled ? ' on' : '') + '" type="button" role="switch" aria-checked="' + (t.enabled ? 'true' : 'false') + '" aria-label="' + (t.enabled ? 'Switch off ' : 'Switch on ') + name + '" data-action="toggle-target" data-id="' + id + '"><span class="knob"></span></button>'
                 + '</span>'
-                + (t.type === 'open' && openChecks[t.id] ? '<div class="check-result target-check-result">' + renderCheckResult(openChecks[t.id], { source: 'list', id: t.id }) + '</div>' : '')
+                + ((t.type === 'open' || t.type === 'freebuff') && openChecks[t.id] ? '<div class="check-result target-check-result">' + renderCheckResult(openChecks[t.id], { source: 'list', id: t.id }) + '</div>' : '')
                 + '</li>';
         });
         targetsList.innerHTML = html;
@@ -1022,6 +1061,18 @@
         chatActions.hidden = !state.linked;
     }
 
+    function updateHelperBlock() {
+        if (!helperBlock) return;
+        var isFreebuff = typeSelect.value === 'freebuff';
+        helperBlock.hidden = !isFreebuff;
+        if (!isFreebuff) return;
+        var on = !!(state && state.permissions && state.permissions.accessibility);
+        helperHelp.textContent = on
+            ? 'Freebuff helper is on. Wake words go into the Freebuff message box and get sent.'
+            : 'Freebuff helper is off. Turn it on in Settings > Accessibility so Wake Hub can type the words and tap Send.';
+        helperBtn.hidden = on;
+    }
+
     function syncEditorFields() {
         var spec = FIELD_SPECS[typeSelect.value] || FIELD_SPECS.gitsync;
         valueLabel.textContent = spec.valueLabel;
@@ -1029,13 +1080,15 @@
         valueHelp.textContent = spec.help;
         valueInput.inputMode = spec.inputmode || 'text';
         extraWrap.hidden = !spec.extra;
-        if (openCheckWrap) openCheckWrap.hidden = typeSelect.value !== 'open';
-        if (typeSelect.value !== 'open') setEditorCheck(null);
+        var canCheck = typeSelect.value === 'open' || typeSelect.value === 'freebuff';
+        if (openCheckWrap) openCheckWrap.hidden = !canCheck;
+        if (!canCheck) setEditorCheck(null);
         if (spec.extra) {
             extraLabel.textContent = spec.extraLabel;
             extraInput.placeholder = spec.extraPlaceholder;
             extraHelp.textContent = spec.extraHelp;
         }
+        updateHelperBlock();
     }
 
     function updateFormEnabledSwitch() {
@@ -1313,6 +1366,9 @@
     });
 
     typeSelect.addEventListener('change', function () {
+        if (typeSelect.value === 'freebuff' && !PACKAGE_RE.test(valueInput.value.trim())) {
+            valueInput.value = 'com.freebuff.app';
+        }
         syncEditorFields();
         setTargetError('');
     });
@@ -1324,7 +1380,7 @@
 
     valueInput.addEventListener('input', function () {
         setTargetError('');
-        if (typeSelect.value === 'open') setEditorCheck(null);
+        if (typeSelect.value === 'open' || typeSelect.value === 'freebuff') setEditorCheck(null);
     });
     nameInput.addEventListener('input', function () { setTargetError(''); });
     extraInput.addEventListener('input', function () { setTargetError(''); });

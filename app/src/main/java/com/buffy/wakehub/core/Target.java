@@ -20,6 +20,7 @@ public final class Target {
     public static final String TYPE_GITSYNC = "gitsync";
     public static final String TYPE_TASKER = "tasker";
     public static final String TYPE_BROADCAST = "broadcast";
+    public static final String TYPE_FREEBUFF = "freebuff";
     public static final int MAX_TARGETS = 20;
     public static final int MAX_NAME = 40;
     public static final int MAX_VALUE = 300;
@@ -61,6 +62,7 @@ public final class Target {
             case TYPE_GITSYNC:
             case TYPE_TASKER:
             case TYPE_BROADCAST:
+            case TYPE_FREEBUFF:
                 return true;
             default:
                 return false;
@@ -99,6 +101,11 @@ public final class Target {
                 }
                 if (!extra.isEmpty() && !PACKAGE.matcher(extra).matches()) {
                     return "The package must look like com.example.app, or be blank.";
+                }
+                return null;
+            case TYPE_FREEBUFF:
+                if (!PACKAGE.matcher(value).matches()) {
+                    return "Enter an app package like com.freebuff.app.";
                 }
                 return null;
             default:
@@ -192,6 +199,8 @@ public final class Target {
                 telegram, "", false));
         out.add(new Target("tasker-task", "Tasker task", TYPE_TASKER,
                 "Wake Up", "", false));
+        out.add(new Target("freebuff-send", "Buffy", TYPE_FREEBUFF,
+                FreebuffPlan.PACKAGE, "", false));
         return out;
     }
 }
