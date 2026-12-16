@@ -6,7 +6,7 @@ permissions:
   contents: write
 jobs:
   import:
-    if: contains(github.event.head_commit.message, 'Start v0.3.0 import')
+    if: contains(github.event.head_commit.message, 'v0.3.0 import')
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
@@ -20,7 +20,8 @@ jobs:
           tar -xzf /tmp/wakehub-030.tar.gz -C .
           git config user.name 'Wake Hub Bot'
           git config user.email 'actions@users.noreply.github.com'
-          git add README.md build.sh app tests dist/wake-hub-v0.3.0.apk
+          git add README.md build.sh app tests
+          git add -f dist/wake-hub-v0.3.0.apk
           git commit -m 'Release v0.3.0'
           git push origin main
       - name: Create release
