@@ -917,6 +917,37 @@ h1 .accent {
     color: var(--mint);
 }
 
+.type-team {
+    background: var(--violet-soft);
+    color: var(--violet);
+}
+
+.team-sub {
+    margin: -2px 0 12px;
+}
+
+.team-actions {
+    margin-top: 12px;
+}
+
+.team-actions .btn {
+    width: 100%;
+}
+
+#teamNotice .notice {
+    margin-bottom: 12px;
+}
+
+#teamReport .log-card {
+    margin-top: 12px;
+}
+
+.result-icon.skip,
+.log-row.is-skipped .result-icon {
+    background: rgba(245, 240, 228, 0.08);
+    color: var(--muted);
+}
+
 .target-copy {
     flex: 1;
     min-width: 0;

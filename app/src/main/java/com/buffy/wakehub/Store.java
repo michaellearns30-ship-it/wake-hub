@@ -23,6 +23,8 @@ public final class Store {
     private static final String K_LAST_POLL = "last_poll";
     private static final String K_TARGETS = "targets_json";
     private static final String K_LAST_WAKE = "last_wake_json";
+    private static final String K_LAST_TEAM_WAKE = "last_team_wake_json";
+    private static final String K_TEAM_SENT = "team_sent_ids";
 
     private Store() {}
 
@@ -142,5 +144,37 @@ public final class Store {
 
     public static void setLastWake(Context c, String json) {
         prefs(c).edit().putString(K_LAST_WAKE, json).apply();
+    }
+
+    public static String lastTeamWake(Context c) {
+        return prefs(c).getString(K_LAST_TEAM_WAKE, null);
+    }
+
+    public static void setLastTeamWake(Context c, String json) {
+        prefs(c).edit().putString(K_LAST_TEAM_WAKE, json).apply();
+    }
+
+    /**
+     * Ids this phone already sent. This is a local safety net for the rare case
+     * where the shared row could not be marked done right after a send.
+     */
+    public static Set<String> teamSentIds(Context c) {
+        return new HashSet<>(prefs(c).getStringSet(K_TEAM_SENT, new HashSet<>()));
+    }
+
+    public static void addTeamSentId(Context c, String id) {
+        if (id == null || id.trim().isEmpty()) return;
+        Set<String> ids = teamSentIds(c);
+        if (ids.size() > 200) {
+            Set<String> trimmed = new HashSet<>();
+            int skip = ids.size() - 150;
+            for (String item : ids) {
+                if (skip-- > 0) continue;
+                trimmed.add(item);
+            }
+            ids = trimmed;
+        }
+        ids.add(id.trim());
+        prefs(c).edit().putStringSet(K_TEAM_SENT, ids).apply();
     }
 }

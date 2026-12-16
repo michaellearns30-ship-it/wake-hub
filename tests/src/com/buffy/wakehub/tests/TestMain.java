@@ -5,7 +5,9 @@ import com.buffy.wakehub.core.Command;
 import com.buffy.wakehub.core.FreebuffPlan;
 import com.buffy.wakehub.core.OpenPlan;
 import com.buffy.wakehub.core.Target;
+import com.buffy.wakehub.core.TeamPlan;
 import com.buffy.wakehub.core.TelegramClient;
+import com.buffy.wakehub.core.WakeQueueClient;
 
 import com.sun.net.httpserver.HttpExchange;
 import com.sun.net.httpserver.HttpServer;
@@ -47,6 +49,9 @@ public final class TestMain {
         run("telegram preset package pick", TestMain::telegramPresetPick);
         run("freebuff words and send hints", TestMain::freebuffWords);
         run("freebuff preset and service declaration", TestMain::freebuffPresetAndService);
+        run("team plan queue rules", TestMain::teamPlanRules);
+        run("team presets and selection", TestMain::teamPresetsAndSelection);
+        run("wake queue client", TestMain::wakeQueueClientTest);
         run("manifest app visibility", TestMain::manifestVisibility);
 
         System.out.println();
@@ -106,6 +111,16 @@ public final class TestMain {
         eq(Command.parse("wake buffy").message, "", "plain wake has no words");
         eq(Command.parse("hello there").message, "", "chatter has no words");
         ok(Command.helpText().contains("wake <name>: <words>"), "help mentions words");
+        eq(Command.parse("wake team").kind, Command.Kind.WAKE_TEAM, "wake team");
+        eq(Command.parse("WAKE TEAM").kind, Command.Kind.WAKE_TEAM, "wake team case");
+        eq(Command.parse("/wake team").kind, Command.Kind.WAKE_TEAM, "slash wake team");
+        ok(Command.parse("wake team").isWake(), "wake team is a wake");
+        eq(Command.parse("team status").kind, Command.Kind.TEAM_STATUS, "team status");
+        eq(Command.parse("TEAM STATUS").kind, Command.Kind.TEAM_STATUS, "team status case");
+        eq(Command.parse("team").kind, Command.Kind.TEAM_STATUS, "bare team");
+        eq(Command.parse("team hello").kind, Command.Kind.NONE, "team chatter ignored");
+        ok(Command.helpText().contains("wake team"), "help mentions wake team");
+        ok(Command.helpText().contains("team status"), "help mentions team status");
         eq(Command.parse("status").kind, Command.Kind.STATUS, "status");
         eq(Command.parse("/status").kind, Command.Kind.STATUS, "slash status");
         eq(Command.parse("help").kind, Command.Kind.HELP, "help");
@@ -118,7 +133,7 @@ public final class TestMain {
 
     private static void targetValidation() {
         List<Target> defaults = Target.defaults();
-        eq(defaults.size(), 5, "five default targets");
+        eq(defaults.size(), 10, "five default targets and five AI team presets");
         eq(defaults.get(0).type, Target.TYPE_NOTIFY, "default notification");
         eq(defaults.get(1).type, Target.TYPE_GITSYNC, "default gitsync");
         ok(!defaults.get(1).id.isEmpty(), "id present");
@@ -140,6 +155,10 @@ public final class TestMain {
         eq(new Target("", "Buffy", "freebuff", "com.freebuff.app", "check the school email", true).validate(), null, "freebuff target valid");
         eq(new Target("", "Buffy", "freebuff", "com.freebuff.app", "", true).validate(), null, "freebuff default words optional");
         ok(new Target("", "Buffy", "freebuff", "not a package", "", true).validate() != null, "bad freebuff package rejected");
+        eq(new Target("", "Gemini", "team", "com.google.android.apps.bard", "team", true).validate(), null, "team target valid");
+        eq(new Target("", "Grok", "team", "com.xai.grok", "", true).validate(), null, "team target default queue ok");
+        ok(new Target("", "Gemini", "team", "not a package", "", true).validate() != null, "bad team package rejected");
+        ok(new Target("", "Gemini", "team", "com.google.android.apps.bard", "bad queue!", true).validate() != null, "bad queue name rejected");
     }
 
     private static String repeat(char c, int n) {
@@ -214,6 +233,10 @@ public final class TestMain {
         String lastSource = "";
         String lastMessage = "";
         String wakeReply = "Woken 1 of 1 at 12:00.";
+        int teamWakeCalls = 0;
+        String lastTeamSource = "";
+        String teamReply = "Team wake at 12:00: sent 1 of 1.";
+        String teamStatus = "Team status: 1 sent, 0 failed.";
         String status = "Wake Hub is listening.";
 
         @Override
@@ -233,6 +256,18 @@ public final class TestMain {
             lastSource = source;
             lastMessage = message == null ? "" : message;
             return wakeReply;
+        }
+
+        @Override
+        public String wakeTeam(String source) {
+            teamWakeCalls++;
+            lastTeamSource = source == null ? "" : source;
+            return teamReply;
+        }
+
+        @Override
+        public String describeTeamStatus() {
+            return teamStatus;
         }
 
         @Override
@@ -287,6 +322,19 @@ public final class TestMain {
 
         engine.handleUpdate(111, "status");
         eq(host.wakeCalls, 4, "status does not wake");
+
+        String team = engine.handleUpdate(111, "wake team");
+        eq(host.teamWakeCalls, 1, "wake team calls team wake");
+        eq(host.lastTeamSource, "telegram", "team wake source");
+        ok(team != null && team.contains("Team wake"), "team wake reply");
+        eq(engine.handleUpdate(111, "team status"), host.teamStatus, "team status reply");
+        eq(host.teamWakeCalls, 1, "team status does not wake");
+
+        FakeHost teamHost = new FakeHost();
+        String pairedTeam = new BotEngine(teamHost).handleUpdate(444, "wake team");
+        ok(pairedTeam != null && pairedTeam.startsWith("Linked this chat."), "wake team can pair");
+        eq(teamHost.linked, 444L, "wake team links the chat");
+        eq(teamHost.teamWakeCalls, 1, "pairing wake team runs once");
 
         FakeHost second = new FakeHost();
         BotEngine engine2 = new BotEngine(second);
@@ -490,7 +538,7 @@ public final class TestMain {
         eq(OpenPlan.pickTelegramPackage(false, false), "org.telegram.messenger", "standard kept when none visible");
 
         List<Target> web = Target.defaults("org.telegram.messenger.web");
-        eq(web.size(), 5, "five presets");
+        eq(web.size(), 10, "ten presets");
         eq(web.get(2).id, "telegram-open", "telegram preset id");
         eq(web.get(2).value, "org.telegram.messenger.web", "preset uses visible web package");
         eq(Target.defaults().get(2).value, "org.telegram.messenger", "default preset stays standard");
@@ -541,8 +589,201 @@ public final class TestMain {
         ok(x.contains("com.freebuff.app"), "Freebuff package query kept");
         Path config = Paths.get(root, "app", "src", "main", "res", "xml", "accessibility_service_config.xml");
         String cfg = new String(Files.readAllBytes(config), StandardCharsets.UTF_8);
-        ok(cfg.contains("android:packageNames=\"com.freebuff.app\""), "helper limited to Freebuff package");
-        ok(cfg.contains("android:canRetrieveWindowContent=\"true\""), "helper can read Freebuff screen");
+        ok(cfg.contains("android:packageNames=\""), "helper has a package limit");
+        ok(cfg.contains("com.freebuff.app"), "helper limit includes Freebuff");
+        ok(cfg.contains("com.google.android.apps.bard"), "helper limit includes Gemini");
+        ok(cfg.contains("com.facebook.stella"), "helper limit includes Muse");
+        ok(cfg.contains("com.openai.chatgpt"), "helper limit includes ChatGPT");
+        ok(cfg.contains("com.anthropic.claude"), "helper limit includes Claude");
+        ok(cfg.contains("com.xai.grok"), "helper limit includes Grok");
+        ok(cfg.contains("android:canRetrieveWindowContent=\"true\""), "helper can read the app screen");
+    }
+
+    private static void teamPlanRules() throws Exception {
+        JSONObject data = new JSONObject();
+        JSONObject queues = new JSONObject();
+        JSONArray team = new JSONArray();
+        team.put(new JSONObject().put("id", "g1").put("to", "Gemini")
+                .put("workshop", "check the terrain bench").put("glade", "check the seam test").put("status", "pending"));
+        team.put(new JSONObject().put("id", "c1").put("to", "ChatGPT")
+                .put("text", "Workshop: review the new form. Glade: check the light pass.").put("status", "pending"));
+        team.put(new JSONObject().put("id", "m1").put("to", "Meta AI (Muse)")
+                .put("text", "Muse task").put("status", "pending"));
+        team.put(new JSONObject().put("id", "done1").put("to", "Gemini")
+                .put("text", "old task").put("status", "done"));
+        queues.put("team", new JSONObject().put("messages", team));
+        queues.put("grok-only", new JSONArray().put(
+                new JSONObject().put("text", "Workshop: only Grok.").put("status", "pending")));
+        data.put("schema", 1).put("queues", queues);
+
+        Target gemini = new Target("g", "Gemini", Target.TYPE_TEAM, "com.google.android.apps.bard", "team", true);
+        Target chatgpt = new Target("c", "ChatGPT", Target.TYPE_TEAM, "com.openai.chatgpt", "team", true);
+        Target muse = new Target("m", "Muse", Target.TYPE_TEAM, "com.facebook.stella", "team", true);
+        Target grok = new Target("x", "Grok", Target.TYPE_TEAM, "com.xai.grok", "grok-only", true);
+        Target claude = new Target("a", "Claude", Target.TYPE_TEAM, "com.anthropic.claude", "team", true);
+
+        eq(TeamPlan.queueName(gemini), "team", "explicit queue name");
+        eq(TeamPlan.queueName(new Target("n", "N", Target.TYPE_TEAM, "com.x.ai", "", true)), "team", "blank queue uses team");
+        ok(TeamPlan.validQueueName("team"), "team queue valid");
+        ok(TeamPlan.validQueueName("my_queue-1.2"), "queue name punctuation valid");
+        ok(!TeamPlan.validQueueName("bad queue"), "queue name with space rejected");
+
+        JSONObject g = TeamPlan.findPending(data, "team", gemini, null);
+        ok(g != null && "g1".equals(TeamPlan.messageId(g)), "Gemini gets its pending message, not old done one");
+        eq(TeamPlan.composeText(g), "Workshop: check the terrain bench Glade: check the seam test", "workshop and glade text composed");
+        JSONObject c = TeamPlan.findPending(data, "team", chatgpt, null);
+        ok(c != null && "c1".equals(TeamPlan.messageId(c)), "ChatGPT gets its own message");
+        ok(TeamPlan.composeText(c).startsWith("Workshop: review"), "text field used when present");
+        JSONObject m = TeamPlan.findPending(data, "team", muse, null);
+        ok(m != null && "m1".equals(TeamPlan.messageId(m)), "Muse matches Meta AI (Muse)");
+        eq(TeamPlan.findPending(data, "team", claude, null), null, "Claude has no pending message");
+        JSONObject x = TeamPlan.findPending(data, "grok-only", grok, null);
+        ok(x != null && TeamPlan.composeText(x).equals("Workshop: only Grok."), "dedicated queue without to works");
+
+        ok(TeamPlan.markStatus(data, "g1", true, ""), "mark done finds message");
+        eq(g.optString("status"), "done", "message status became done");
+        ok(!g.optString("doneAt").isEmpty(), "done time saved");
+        eq(TeamPlan.findPending(data, "team", gemini, null), null, "done message not picked again");
+        ok(TeamPlan.markStatus(data, "c1", false, "No share route"), "mark failed finds message");
+        eq(c.optString("status"), "failed", "message status became failed");
+        eq(c.optString("error"), "No share route", "failure reason saved");
+        eq(TeamPlan.findPending(data, "team", chatgpt, null), null, "failed message not picked again");
+        ok(!TeamPlan.markStatus(data, "missing", true, ""), "missing id not marked");
+
+        java.util.Set<String> skip = new java.util.HashSet<>();
+        skip.add("m1");
+        eq(TeamPlan.findPending(data, "team", muse, skip), null, "locally sent id skipped");
+
+        List<TeamPlan.Entry> entries = TeamPlan.allEntries(data);
+        eq(entries.size(), 5, "all entries listed");
+        int sent = 0;
+        int failed = 0;
+        int pending = 0;
+        for (TeamPlan.Entry e : entries) {
+            if (TeamPlan.STATUS_DONE.equals(e.status)) sent++;
+            else if (TeamPlan.STATUS_FAILED.equals(e.status)) failed++;
+            else pending++;
+        }
+        eq(sent, 2, "two done messages in entries");
+        eq(failed, 1, "one failed message in entries");
+        eq(pending, 2, "two pending messages in entries");
+    }
+
+    private static void teamPresetsAndSelection() {
+        List<Target> presets = Target.defaults();
+        eq(presets.size(), 10, "ten default targets");
+        String[] ids = {"gemini-team", "muse-team", "chatgpt-team", "claude-team", "grok-team"};
+        String[] packages = {"com.google.android.apps.bard", "com.facebook.stella", "com.openai.chatgpt", "com.anthropic.claude", "com.xai.grok"};
+        String[] names = {"Gemini", "Muse", "ChatGPT", "Claude", "Grok"};
+        for (int i = 0; i < ids.length; i++) {
+            Target t = presets.get(5 + i);
+            eq(t.id, ids[i], "team preset id " + i);
+            eq(t.name, names[i], "team preset name " + i);
+            eq(t.type, Target.TYPE_TEAM, "team preset type " + i);
+            eq(t.value, packages[i], "team preset package " + i);
+            eq(t.extra, "team", "team preset queue " + i);
+            eq(t.enabled, false, "team preset starts off " + i);
+            eq(t.validate(), null, "team preset valid " + i);
+        }
+
+        List<Target> list = new ArrayList<>();
+        list.add(new Target("n", "Phone notification", "notify", "", "", true));
+        list.add(new Target("g", "Gemini", Target.TYPE_TEAM, "com.google.android.apps.bard", "team", true));
+        list.add(new Target("c", "Claude", Target.TYPE_TEAM, "com.anthropic.claude", "team", false));
+        eq(Target.select(list, "all").size(), 1, "wake all skips team targets");
+        eq(Target.select(list, "gemini").size(), 0, "wake name skips team targets");
+        List<Target> team = Target.teamTargets(list);
+        eq(team.size(), 1, "team targets keep only enabled ones");
+        eq(team.get(0).name, "Gemini", "enabled team target picked");
+    }
+
+    private static void wakeQueueClientTest() throws Exception {
+        final String key = "test-publishable-key";
+        final java.util.concurrent.atomic.AtomicReference<JSONObject> doc =
+                new java.util.concurrent.atomic.AtomicReference<>(new JSONObject());
+        JSONObject initial = new JSONObject();
+        JSONObject queue = new JSONObject();
+        JSONArray msgs = new JSONArray();
+        msgs.put(new JSONObject().put("id", "g1").put("to", "Gemini").put("text", "one").put("status", "pending"));
+        msgs.put(new JSONObject().put("id", "c1").put("to", "ChatGPT").put("text", "two").put("status", "pending"));
+        queue.put("team", new JSONObject().put("messages", msgs));
+        initial.put("schema", 1).put("queues", new JSONObject().put("team", queue.opt("team")));
+        doc.set(initial);
+        final java.util.concurrent.atomic.AtomicInteger gets = new java.util.concurrent.atomic.AtomicInteger();
+        final java.util.concurrent.atomic.AtomicInteger patches = new java.util.concurrent.atomic.AtomicInteger();
+        final java.util.concurrent.atomic.AtomicReference<String> seenKey = new java.util.concurrent.atomic.AtomicReference<>();
+
+        HttpServer server = HttpServer.create(new InetSocketAddress("127.0.0.1", 0), 0);
+        server.createContext("/rest/v1/workshop_ledger", exchange -> {
+            seenKey.set(exchange.getRequestHeaders().getFirst("apikey"));
+            if ("GET".equals(exchange.getRequestMethod())) {
+                gets.incrementAndGet();
+                JSONArray rows = new JSONArray();
+                rows.put(new JSONObject().put("id", "wake_queue").put("data", doc.get()));
+                respond(exchange, 200, rows.toString());
+            } else if ("POST".equals(exchange.getRequestMethod())) {
+                patches.incrementAndGet();
+                JSONObject body = new JSONObject(new String(readAll(exchange.getRequestBody()), StandardCharsets.UTF_8));
+                if (!"wake_queue".equals(body.optString("id", ""))) {
+                    respond(exchange, 400, "{\"message\":\"missing wake_queue id\"}");
+                    return;
+                }
+                doc.set(body.getJSONObject("data"));
+                exchange.sendResponseHeaders(204, -1);
+                exchange.close();
+            } else {
+                respond(exchange, 405, "{\"message\":\"method not allowed\"}");
+            }
+        });
+        server.createContext("/missing/rest/v1/workshop_ledger", exchange -> respond(exchange, 200, "[]"));
+        server.createContext("/badkey/rest/v1/workshop_ledger", exchange -> respond(exchange, 401, "{\"message\":\"Invalid API key\"}"));
+        server.start();
+        try {
+            int port = server.getAddress().getPort();
+            WakeQueueClient client = new WakeQueueClient("http://127.0.0.1:" + port, key, 2000, 4000);
+            JSONObject fetched = client.fetchData();
+            eq(key, seenKey.get(), "publishable key sent as apikey");
+            eq(fetched.getJSONObject("queues").length(), 1, "queue document fetched");
+            Target gem = new Target("g", "Gemini", Target.TYPE_TEAM, "com.google.android.apps.bard", "team", true);
+            eq(TeamPlan.messageId(TeamPlan.findPending(fetched, "team", gem, null)), "g1", "fetched message found");
+
+            ok(client.markStatus("g1", true, ""), "mark done returns true");
+            eq(patches.get(), 1, "one upsert sent");
+            JSONObject afterDone = doc.get();
+            JSONArray afterMsgs = TeamPlan.messages(afterDone, "team");
+            eq(afterMsgs.getJSONObject(0).getString("status"), "done", "g1 saved done");
+            eq(afterMsgs.getJSONObject(1).getString("status"), "pending", "c1 stays pending");
+
+            // Another writer adds a message between reads. markStatus must keep it.
+            JSONArray freshMsgs = TeamPlan.messages(doc.get(), "team");
+            freshMsgs.put(new JSONObject().put("id", "x1").put("to", "Grok").put("text", "three").put("status", "pending"));
+            ok(client.markStatus("c1", false, "No share-to-chat route"), "mark failed returns true");
+            JSONObject afterFail = doc.get();
+            JSONArray failMsgs = TeamPlan.messages(afterFail, "team");
+            eq(failMsgs.getJSONObject(1).getString("status"), "failed", "c1 saved failed");
+            eq(failMsgs.getJSONObject(1).getString("error"), "No share-to-chat route", "error saved");
+            eq(failMsgs.length(), 3, "new message added by another writer kept");
+            eq(failMsgs.getJSONObject(2).getString("id"), "x1", "new message content kept");
+            eq(client.markStatus("missing", true, ""), false, "missing id returns false");
+
+            boolean refused = false;
+            try {
+                new WakeQueueClient("http://127.0.0.1:" + port + "/badkey", "bad", 2000, 4000).fetchData();
+            } catch (WakeQueueClient.ApiException e) {
+                refused = e.code == 401 && e.getMessage().contains("publishable key");
+            }
+            ok(refused, "401 gives clear publishable key error");
+
+            boolean missing = false;
+            try {
+                new WakeQueueClient("http://127.0.0.1:" + port + "/missing", key, 2000, 4000).fetchData();
+            } catch (WakeQueueClient.ApiException e) {
+                missing = e.code == 404 && e.getMessage().contains("wake_queue");
+            }
+            ok(missing, "missing row gives clear error");
+        } finally {
+            server.stop(0);
+        }
     }
 
     private static void manifestVisibility() throws Exception {
@@ -558,6 +799,11 @@ public final class TestMain {
         ok(queries.contains("android.intent.category.LAUNCHER"), "launch query category");
         ok(queries.contains("android.intent.action.VIEW"), "deep link query action");
         ok(queries.contains("org.telegram.messenger"), "Telegram package query kept");
+        ok(queries.contains("com.google.android.apps.bard"), "Gemini package query");
+        ok(queries.contains("com.facebook.stella"), "Muse package query");
+        ok(queries.contains("com.openai.chatgpt"), "ChatGPT package query");
+        ok(queries.contains("com.anthropic.claude"), "Claude package query");
+        ok(queries.contains("com.xai.grok"), "Grok package query");
         // The permission must be outside the queries block.
         ok(x.indexOf("android.permission.QUERY_ALL_PACKAGES") < q, "permission is a uses-permission");
     }

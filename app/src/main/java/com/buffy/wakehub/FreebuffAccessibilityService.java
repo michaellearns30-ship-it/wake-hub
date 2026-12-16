@@ -22,9 +22,9 @@ import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.TimeUnit;
 
 /**
- * Free helper that types wake words into the Freebuff message box and taps Send.
- * It only reads the screen of the package the user set (normally com.freebuff.app),
- * and only runs when a wake asks it to send words. No root and no paid plugin.
+ * Free helper that types wake words into an app's message box and taps Send.
+ * It only reads the screen of the AI app packages listed in its config, and
+ * only runs when a wake asks it to send words. No root and no paid plugin.
  */
 public class FreebuffAccessibilityService extends AccessibilityService {
     private static final long FIND_FIELD_MS = 10000L;
@@ -62,9 +62,22 @@ public class FreebuffAccessibilityService extends AccessibilityService {
 
     /**
      * Called from a wake worker thread. Returns after the helper types and taps
-     * Send, or after a clear failure. Never throws.
+     * Send, or after a clear failure. Never throws. Keeps the app open.
      */
     public static Delivery deliver(String packageName, String words) {
+        return deliverInternal(packageName, words, "Freebuff", false);
+    }
+
+    /**
+     * Team wake route for an app with no share-to-chat route. It types, taps
+     * Send, then presses Home to close the app. Never throws.
+     */
+    public static Delivery deliverTeam(String packageName, String words, String appLabel) {
+        String label = appLabel == null || appLabel.trim().isEmpty() ? packageName : appLabel.trim();
+        return deliverInternal(packageName, words, label, true);
+    }
+
+    private static Delivery deliverInternal(String packageName, String words, String label, boolean closeAfter) {
         String pkg = FreebuffPlan.clean(packageName);
         if (pkg.isEmpty()) pkg = FreebuffPlan.PACKAGE;
         final String text = FreebuffPlan.clean(words);
@@ -78,13 +91,15 @@ public class FreebuffAccessibilityService extends AccessibilityService {
         final CountDownLatch done = new CountDownLatch(1);
         final Delivery[] result = new Delivery[1];
         final String finalPkg = pkg;
+        final String finalLabel = label;
+        final boolean finalClose = closeAfter;
         boolean posted = service.handler.post(() -> {
             if (service.currentJob != null) {
-                result[0] = new Delivery(false, "The Freebuff helper is busy. Try again.");
+                result[0] = new Delivery(false, "The Wake Hub helper is busy. Try again.");
                 done.countDown();
                 return;
             }
-            SendJob job = service.new SendJob(finalPkg, text, delivery -> {
+            SendJob job = service.new SendJob(finalPkg, finalLabel, text, finalClose, delivery -> {
                 result[0] = delivery;
                 done.countDown();
             });
@@ -92,20 +107,20 @@ public class FreebuffAccessibilityService extends AccessibilityService {
             job.start();
         });
         if (!posted) {
-            return new Delivery(false, "The Freebuff helper is not ready. Try again.");
+            return new Delivery(false, "The Wake Hub helper is not ready. Try again.");
         }
         try {
             if (!done.await(WAIT_MS, TimeUnit.MILLISECONDS)) {
-                service.handler.post(() -> service.cancelJob("Freebuff did not answer in time. Try again."));
-                return new Delivery(false, "Freebuff did not answer in time. Try again.");
+                service.handler.post(() -> service.cancelJob("The app did not answer in time. Try again."));
+                return new Delivery(false, "The app did not answer in time. Try again.");
             }
         } catch (InterruptedException e) {
             Thread.currentThread().interrupt();
-            return new Delivery(false, "The wake was stopped before Freebuff answered.");
+            return new Delivery(false, "The wake was stopped before the app answered.");
         }
         return result[0] != null
                 ? result[0]
-                : new Delivery(false, "The Freebuff helper did not answer. Try again.");
+                : new Delivery(false, "The Wake Hub helper did not answer. Try again.");
     }
 
     private void cancelJob(String reason) {
@@ -121,7 +136,7 @@ public class FreebuffAccessibilityService extends AccessibilityService {
 
     @Override
     public void onDestroy() {
-        cancelJob("The Freebuff helper turned off.");
+        cancelJob("The Wake Hub helper turned off.");
         handler.removeCallbacksAndMessages(null);
         if (instance == this) instance = null;
         super.onDestroy();
@@ -149,16 +164,20 @@ public class FreebuffAccessibilityService extends AccessibilityService {
 
     private final class SendJob {
         final String pkg;
+        final String label;
         final String words;
+        final boolean closeAfter;
         final JobDone done;
         final long deadline;
         int phase = PHASE_FIND_FIELD;
         int sendAttempt = 0;
         boolean finished = false;
 
-        SendJob(String pkg, String words, JobDone done) {
+        SendJob(String pkg, String label, String words, boolean closeAfter, JobDone done) {
             this.pkg = pkg;
+            this.label = label;
             this.words = words;
+            this.closeAfter = closeAfter;
             this.done = done;
             this.deadline = SystemClock.uptimeMillis() + FIND_FIELD_MS;
         }
@@ -172,6 +191,13 @@ public class FreebuffAccessibilityService extends AccessibilityService {
             finished = true;
             if (currentJob == this) currentJob = null;
             handler.removeCallbacksAndMessages(this);
+            if (closeAfter) {
+                try {
+                    performGlobalAction(GLOBAL_ACTION_HOME);
+                } catch (RuntimeException ignored) {
+                    // Closing the app is best effort; the send result still counts.
+                }
+            }
             done.done(new Delivery(ok, message));
         }
 
@@ -215,7 +241,7 @@ public class FreebuffAccessibilityService extends AccessibilityService {
             AccessibilityNodeInfo field = findEditable(pkg);
             if (field == null) {
                 if (SystemClock.uptimeMillis() >= deadline) {
-                    finish(false, "Could not find the Freebuff text box. Open Freebuff and check its message box.");
+                    finish(false, "Could not find the " + label + " text box. Open " + label + " and check its message box.");
                     return;
                 }
                 later(POLL_MS);
@@ -242,7 +268,7 @@ public class FreebuffAccessibilityService extends AccessibilityService {
         void stepPaste() {
             AccessibilityNodeInfo field = findEditable(pkg);
             if (field == null) {
-                finish(false, "The Freebuff text box closed before the words went in.");
+                finish(false, "The " + label + " text box closed before the words went in.");
                 return;
             }
             ClipboardManager cm = (ClipboardManager) getSystemService(Context.CLIPBOARD_SERVICE);
@@ -267,14 +293,14 @@ public class FreebuffAccessibilityService extends AccessibilityService {
                 later(250L);
                 return;
             }
-            finish(false, "Found the Freebuff text box, but could not type the words.");
+            finish(false, "Found the " + label + " text box, but could not type the words.");
         }
 
         void stepSend() {
             AccessibilityNodeInfo field = findEditable(pkg);
             if (sendAttempt == 0) {
                 if (field == null) {
-                    finish(false, "The Freebuff text box closed before Send.");
+                    finish(false, "The " + label + " text box closed before Send.");
                     return;
                 }
                 Candidate button = bestSendButton(pkg, field);
@@ -311,7 +337,7 @@ public class FreebuffAccessibilityService extends AccessibilityService {
                     return;
                 }
             }
-            finish(false, "Typed the words, but could not find the Send button in Freebuff.");
+            finish(false, "Typed the words, but could not find the Send button in " + label + ".");
         }
 
         void stepVerifySend() {
@@ -322,7 +348,7 @@ public class FreebuffAccessibilityService extends AccessibilityService {
             }
             sendAttempt++;
             if (sendAttempt >= 3) {
-                finish(false, "Tapped Send, but the words are still in the Freebuff box. Check Freebuff.");
+                finish(false, "Tapped Send, but the words are still in the " + label + " box. Check " + label + ".");
                 return;
             }
             phase = PHASE_SEND;

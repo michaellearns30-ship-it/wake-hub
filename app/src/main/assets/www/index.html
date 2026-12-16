@@ -72,6 +72,23 @@
             <ul class="targets" id="targetsList"></ul>
         </section>
 
+        <section class="section" aria-labelledby="teamHeading">
+            <div class="section-head">
+                <div class="heading-group">
+                    <h2 id="teamHeading">AI team</h2>
+                    <span class="count-pill" id="teamCount">0 on</span>
+                </div>
+                <button class="add-btn" type="button" data-action="add-team-presets" aria-label="Add AI team presets">+ Presets</button>
+            </div>
+            <p class="section-sub team-sub">Wake team reads the shared <span class="cmd">wake_queue</span> row and sends each AI its own message, one at a time.</p>
+            <div id="teamNotice"></div>
+            <ul class="targets" id="teamList"></ul>
+            <div class="team-actions">
+                <button class="btn primary" id="teamWakeBtn" type="button">Wake team</button>
+            </div>
+            <div id="teamReport"></div>
+        </section>
+
         <section class="section" aria-labelledby="wakeLogHeading">
             <div class="section-head">
                 <h2 id="wakeLogHeading">Last wake report</h2>
@@ -171,6 +188,7 @@
                         <option value="tasker">Run a Tasker task</option>
                         <option value="broadcast">Send an Android broadcast</option>
                         <option value="freebuff">Send to Freebuff</option>
+                        <option value="team">AI team wake</option>
                     </select>
                 </div>
             </div>

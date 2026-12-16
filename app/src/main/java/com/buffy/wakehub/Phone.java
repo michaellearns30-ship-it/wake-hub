@@ -4,10 +4,14 @@ import android.Manifest;
 import android.app.NotificationManager;
 import android.content.ComponentName;
 import android.content.Context;
+import android.content.Intent;
 import android.content.pm.PackageManager;
+import android.content.pm.ResolveInfo;
 import android.os.Build;
 import android.os.PowerManager;
 import android.provider.Settings;
+
+import java.util.List;
 
 /** Small checks about the phone and the apps on it. */
 public final class Phone {
@@ -76,5 +80,35 @@ public final class Phone {
             if (packageInstalled(c, pkg)) return pkg;
         }
         return null;
+    }
+
+    /**
+     * True when this app can receive plain text through Android's share intent
+     * (ACTION_SEND, text/plain). That hands the words straight to the app,
+     * without the accessibility helper typing them.
+     */
+    public static boolean hasShareTarget(Context c, String pkg) {
+        if (c == null || pkg == null || pkg.trim().isEmpty()) return false;
+        String name = pkg.trim();
+        try {
+            Intent send = new Intent(Intent.ACTION_SEND);
+            send.setType("text/plain");
+            send.setPackage(name);
+            PackageManager pm = c.getPackageManager();
+            ResolveInfo best = pm.resolveActivity(send, PackageManager.MATCH_DEFAULT_ONLY);
+            if (best != null && best.activityInfo != null && name.equals(best.activityInfo.packageName)) {
+                return true;
+            }
+            List<ResolveInfo> list = pm.queryIntentActivities(send, 0);
+            if (list == null) return false;
+            for (ResolveInfo ri : list) {
+                if (ri != null && ri.activityInfo != null && name.equals(ri.activityInfo.packageName)) {
+                    return true;
+                }
+            }
+        } catch (Exception ignored) {
+            // The phone could not answer the share query.
+        }
+        return false;
     }
 }

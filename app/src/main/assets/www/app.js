@@ -7,7 +7,8 @@
         open: 'Open an app',
         tasker: 'Run a Tasker task',
         broadcast: 'Send an Android broadcast',
-        freebuff: 'Send to Freebuff'
+        freebuff: 'Send to Freebuff',
+        team: 'AI team wake'
     };
 
     var FIELD_SPECS = {
@@ -64,12 +65,32 @@
             extraLabel: 'Default words (optional)',
             extraPlaceholder: 'Leave blank to use the words after the colon',
             extraHelp: 'Used when a wake has no words after the colon. Example text: wake buffy: check the school email'
+        },
+        team: {
+            valueLabel: 'App package name',
+            placeholder: 'com.google.android.apps.bard',
+            help: 'Gemini: com.google.android.apps.bard. Muse: com.facebook.stella. ChatGPT: com.openai.chatgpt. Claude: com.anthropic.claude. Grok: com.xai.grok.',
+            inputmode: 'text',
+            extra: true,
+            extraLabel: 'Queue name',
+            extraPlaceholder: 'team',
+            extraHelp: 'Wake Hub reads this queue in the shared wake_queue row. A message can name this AI in "to", or sit in your own queue.'
         }
     };
+
+    var TEAM_PRESET_IDS = ['gemini-team', 'muse-team', 'chatgpt-team', 'claude-team', 'grok-team'];
+    var TEAM_PRESETS = [
+        { id: 'gemini-team', name: 'Gemini', type: 'team', value: 'com.google.android.apps.bard', extra: 'team', enabled: false },
+        { id: 'muse-team', name: 'Muse', type: 'team', value: 'com.facebook.stella', extra: 'team', enabled: false },
+        { id: 'chatgpt-team', name: 'ChatGPT', type: 'team', value: 'com.openai.chatgpt', extra: 'team', enabled: false },
+        { id: 'claude-team', name: 'Claude', type: 'team', value: 'com.anthropic.claude', extra: 'team', enabled: false },
+        { id: 'grok-team', name: 'Grok', type: 'team', value: 'com.xai.grok', extra: 'team', enabled: false }
+    ];
 
     var PACKAGE_RE = /^[A-Za-z][A-Za-z0-9_]*(\.[A-Za-z][A-Za-z0-9_]*)+$/;
     var ACTION_RE = /^[A-Za-z][A-Za-z0-9_.]{2,}$/;
     var REPO_RE = /^[0-9]{1,3}$/;
+    var QUEUE_RE = /^[A-Za-z0-9][A-Za-z0-9_.-]{0,39}$/;
     var TOKEN_RE = /^[0-9]{5,15}:[A-Za-z0-9_-]{20,}$/;
 
     var ICONS = {
@@ -102,6 +123,8 @@
     var deleteTimer = null;
     var wakeBusy = false;
     var wakeStartedAt = 0;
+    var teamBusy = false;
+    var teamStartedAt = 0;
     var toastTimer = null;
     var pollTimer = null;
     var openChecks = {};
@@ -150,6 +173,11 @@
     var helperBlock = $('helperBlock');
     var helperHelp = $('helperHelp');
     var helperBtn = $('helperBtn');
+    var teamList = $('teamList');
+    var teamCount = $('teamCount');
+    var teamNotice = $('teamNotice');
+    var teamReport = $('teamReport');
+    var teamWakeBtn = $('teamWakeBtn');
 
     // ---------------------------------------------------------------------
     // Browser preview. Used only when the native WakeHub bridge is absent.
@@ -161,7 +189,7 @@
         var installedApps = { gitsync: true, telegram: true, tasker: false };
         var pv = {
             preview: true,
-            version: '0.2.0',
+            version: '0.3.0',
             tokenSet: true,
             tokenHint: '••••7kQ2',
             botUsername: 'wake_hub_demo_bot',
@@ -178,8 +206,11 @@
                 { id: 'telegram-open', name: 'Open Telegram', type: 'open', value: 'org.telegram.messenger', extra: '', enabled: false },
                 { id: 'tasker-task', name: 'Tasker task', type: 'tasker', value: 'Wake Up', extra: '', enabled: false },
                 { id: 'freebuff-send', name: 'Buffy', type: 'freebuff', value: 'com.freebuff.app', extra: '', enabled: false }
-            ],
-            lastWake: null
+            ].concat(TEAM_PRESETS.map(function (t) { return Object.assign({}, t); })),
+            lastWake: null,
+            lastTeamWake: null,
+            teamCount: 0,
+            needsTeamHelper: false
         };
 
         if (mode === 'setup') {
@@ -199,15 +230,25 @@
         }
 
         function readyInstalled(pkg) {
-            return pkg === 'com.viscouspot.gitsync' || pkg === 'org.telegram.messenger';
+            return pkg === 'com.viscouspot.gitsync'
+                || pkg === 'org.telegram.messenger'
+                || pkg === 'com.google.android.apps.bard'
+                || pkg === 'com.openai.chatgpt'
+                || pkg === 'com.facebook.stella';
+        }
+
+        function hasSharePreview(pkg) {
+            return pkg === 'com.google.android.apps.bard' || pkg === 'com.openai.chatgpt';
         }
 
         function recompute() {
             var needsOverlay = false;
             var needsHelper = false;
+            var needsTeamHelper = false;
             var enabledCount = 0;
+            var teamCount = 0;
             pv.targets.forEach(function (t) {
-                if (t.enabled) enabledCount++;
+                if (t.enabled && t.type !== 'team') enabledCount++;
                 if (t.type === 'notify') {
                     t.ready = pv.permissions.notifications;
                     t.readiness = t.ready ? 'Ready' : 'Notifications off';
@@ -225,14 +266,29 @@
                     t.ready = !!pv.permissions.accessibility;
                     t.readiness = t.ready ? 'Helper on' : 'Helper off';
                     if (t.enabled && !pv.permissions.accessibility) needsHelper = true;
+                } else if (t.type === 'team') {
+                    var installed = readyInstalled(t.value);
+                    var share = installed && hasSharePreview(t.value);
+                    t.shareRoute = share;
+                    t.ready = installed && (share || !!pv.permissions.accessibility);
+                    if (!installed) t.readiness = 'App not installed';
+                    else if (share) t.readiness = 'Installed · share route';
+                    else if (pv.permissions.accessibility) t.readiness = 'Installed · helper typing';
+                    else t.readiness = 'Installed · helper off';
+                    if (t.enabled) {
+                        teamCount++;
+                        if (installed && !share && !pv.permissions.accessibility) needsTeamHelper = true;
+                    }
                 } else {
                     t.ready = true;
                     t.readiness = 'Ready';
                 }
             });
             pv.enabledCount = enabledCount;
+            pv.teamCount = teamCount;
             pv.needsOverlay = needsOverlay;
             pv.needsHelper = needsHelper;
+            pv.needsTeamHelper = needsTeamHelper;
         }
 
         function snapshot() {
@@ -361,7 +417,7 @@
                 return snapshot();
             },
             wakeAll: function () {
-                var selected = pv.targets.filter(function (t) { return t.enabled; });
+                var selected = pv.targets.filter(function (t) { return t.enabled && t.type !== 'team'; });
                 var now = Date.now();
                 var time = formatTime(now);
                 var results = selected.map(function (t) {
@@ -391,6 +447,42 @@
                 }, 750);
                 return JSON.stringify({ ok: true });
             },
+            addTeamPresets: function () {
+                var have = {};
+                pv.targets.forEach(function (t) { have[t.id] = true; });
+                TEAM_PRESETS.forEach(function (p) {
+                    if (!have[p.id] && pv.targets.length < 20) pv.targets.push(Object.assign({}, p));
+                });
+                return snapshot();
+            },
+            wakeTeam: function () {
+                var selected = pv.targets.filter(function (t) { return t.enabled && t.type === 'team'; });
+                var now = Date.now();
+                var time = formatTime(now);
+                var results = selected.map(function (t) {
+                    var installed = readyInstalled(t.value);
+                    var share = installed && hasSharePreview(t.value);
+                    var ok = installed && (share || !!pv.permissions.accessibility);
+                    var status = !installed || !ok ? 'failed' : 'sent';
+                    var message = !installed ? 'App not installed.'
+                        : ok ? (share ? 'Sent by share.' : 'Sent by helper typing.')
+                        : 'No share-to-chat route for ' + t.value + '. Turn on the Wake Hub helper in Accessibility settings.';
+                    return { id: t.id, name: t.name, type: 'team', status: status, ok: ok, message: message, route: share ? 'share' : 'helper' };
+                });
+                var sent = results.filter(function (r) { return r.ok; }).length;
+                var failed = results.length - sent;
+                var summary = selected.length
+                    ? 'Team wake at ' + time + ': sent ' + sent + ' of ' + selected.length + '.'
+                    : 'No AI team targets are switched on.';
+                setTimeout(function () {
+                    pv.lastTeamWake = {
+                        at: now, time: time, source: 'button', filter: 'team',
+                        summary: summary, okCount: sent, failedCount: failed,
+                        skippedCount: 0, total: selected.length, results: results
+                    };
+                }, 750);
+                return JSON.stringify({ ok: true });
+            },
             checkOpen: function (pkg) {
                 pkg = String(pkg || '').trim();
                 var visible = readyInstalled(pkg);
@@ -398,14 +490,19 @@
                 var activity = 'none';
                 if (pkg === 'org.telegram.messenger') activity = 'org.telegram.ui.LaunchActivity';
                 else if (pkg === 'com.viscouspot.gitsync') activity = 'com.viscouspot.gitsync.MainActivity';
+                var share = visible && hasSharePreview(pkg);
                 var lines = [
                     'Checked package: ' + pkg,
                     'Package visible: ' + (visible ? 'yes' : 'no'),
                     'Package path: ' + path,
                     'Launch activity: ' + activity,
                     'Launch intent: ' + (visible ? 'yes' : 'no'),
-                    'Display over other apps: ' + (pv.permissions.overlay ? 'on' : 'off')
+                    'Display over other apps: ' + (pv.permissions.overlay ? 'on' : 'off'),
+                    'Share-to-chat route (ACTION_SEND text): ' + (share ? 'yes' : 'no')
                 ];
+                if (!share) {
+                    lines.push('No share-to-chat route. Wake Hub will use the accessibility helper to type and tap Send for an AI team target.');
+                }
                 var others = [];
                 if (!visible && pkg.indexOf('telegram') >= 0) {
                     others = ['org.telegram.messenger.web'];
@@ -423,6 +520,7 @@
                     launchActivity: activity,
                     launchIntent: visible,
                     overlay: !!pv.permissions.overlay,
+                    shareRoute: share,
                     otherPackages: others,
                     lines: lines
                 });
@@ -468,6 +566,7 @@
 
     function iconFor(type) {
         if (type === 'freebuff') return ICONS.send;
+        if (type === 'team') return ICONS.layers;
         return ICONS[type] || ICONS.notify;
     }
 
@@ -489,6 +588,8 @@
                 return 'Broadcast ' + t.value + (t.extra ? ' to ' + t.extra : '');
             case 'freebuff':
                 return 'Opens Freebuff and sends the wake words' + (t.extra ? ' · default words set' : '');
+            case 'team':
+                return t.value + ' · queue ' + (t.extra || 'team');
             default:
                 return t.type || '';
         }
@@ -550,6 +651,10 @@
         }
         if (t.type === 'freebuff' && !PACKAGE_RE.test(t.value)) {
             return 'Enter an app package like com.freebuff.app.';
+        }
+        if (t.type === 'team') {
+            if (!PACKAGE_RE.test(t.value)) return 'Enter an app package like com.google.android.apps.bard.';
+            if (t.extra && !QUEUE_RE.test(t.extra)) return 'Queue name can use letters, numbers, dots, dashes and underscores, up to 40 characters.';
         }
         return null;
     }
@@ -621,6 +726,7 @@
         } else {
             openChecks[id] = res;
             renderTargets();
+            renderTeam();
         }
     }
 
@@ -659,6 +765,9 @@
         state = next;
         if (wakeBusy && state.lastWake && state.lastWake.at !== wakeStartedAt) {
             finishWake();
+        }
+        if (teamBusy && state.lastTeamWake && state.lastTeamWake.at !== teamStartedAt) {
+            finishTeamWake();
         }
         var sig = signatureFor(state);
         if (force || sig !== lastSignature) {
@@ -729,8 +838,10 @@
         renderHeroMeta();
         renderSetup();
         renderTargets();
+        renderTeam();
         renderWakeLog();
         updateWakeButton();
+        updateTeamButton();
         versionText.textContent = state.version ? 'v' + state.version : '';
         if (activeModal === 'settingsModal') renderSettingsDynamic();
         if (activeModal === 'targetModal') updateHelperBlock();
@@ -827,9 +938,16 @@
 
     function lastResultFor(id) {
         var w = state.lastWake;
-        if (!w || !Array.isArray(w.results)) return null;
-        for (var i = 0; i < w.results.length; i++) {
-            if (w.results[i].id === id) return w.results[i];
+        if (w && Array.isArray(w.results)) {
+            for (var i = 0; i < w.results.length; i++) {
+                if (w.results[i].id === id) return w.results[i];
+            }
+        }
+        var tw = state.lastTeamWake;
+        if (tw && Array.isArray(tw.results)) {
+            for (var j = 0; j < tw.results.length; j++) {
+                if (tw.results[j].id === id) return tw.results[j];
+            }
         }
         return null;
     }
@@ -843,12 +961,41 @@
     function targetStateLine(t, last) {
         if (!t.enabled) return 'Off';
         var line = t.readiness || 'Ready';
-        if (last) line += last.ok ? ' · last OK' : ' · last failed';
+        if (last) {
+            if (last.status === 'skipped') line += ' · no message';
+            else line += last.ok ? ' · last OK' : ' · last failed';
+        }
         return line;
     }
 
+    function canCheckTarget(t) {
+        return t.type === 'open' || t.type === 'freebuff' || t.type === 'team';
+    }
+
+    function targetRowHtml(t, last) {
+        var stateClass = targetStateClass(t, last);
+        var name = escapeHtml(t.name);
+        var id = escapeHtml(t.id);
+        var canCheck = canCheckTarget(t);
+        return '<li class="target' + (t.enabled ? '' : ' is-off') + '" data-id="' + id + '">'
+            + '<button class="target-main" type="button" data-action="edit-target" data-id="' + id + '" aria-label="Edit ' + name + '">'
+            + '<span class="type-tile type-' + typeClass(t.type) + '">' + iconFor(t.type) + '</span>'
+            + '<span class="target-copy">'
+            + '<span class="target-name">' + name + '</span>'
+            + '<span class="target-desc">' + escapeHtml(describeTarget(t)) + '</span>'
+            + '<span class="target-state ' + stateClass + '">' + escapeHtml(targetStateLine(t, last)) + '</span>'
+            + '</span>'
+            + '</button>'
+            + '<span class="target-tail">'
+            + (canCheck ? '<button class="check-mini" type="button" data-action="check-open" data-source="list" data-id="' + id + '" aria-label="Check ' + name + '">Check</button>' : '')
+            + '<button class="switch' + (t.enabled ? ' on' : '') + '" type="button" role="switch" aria-checked="' + (t.enabled ? 'true' : 'false') + '" aria-label="' + (t.enabled ? 'Switch off ' : 'Switch on ') + name + '" data-action="toggle-target" data-id="' + id + '"><span class="knob"></span></button>'
+            + '</span>'
+            + (canCheck && openChecks[t.id] ? '<div class="check-result target-check-result">' + renderCheckResult(openChecks[t.id], { source: 'list', id: t.id }) + '</div>' : '')
+            + '</li>';
+    }
+
     function renderTargets() {
-        var targets = state.targets || [];
+        var targets = (state.targets || []).filter(function (t) { return t.type !== 'team'; });
         targetCount.textContent = state.enabledCount + ' on';
         if (!targets.length) {
             targetsList.innerHTML = '<li class="empty-card"><strong>No wake targets yet.</strong>Add one, then press Wake all or text <span class="cmd">wake all</span>.<br><button class="btn primary small" type="button" data-action="add-target">+ Add a wake</button></li>';
@@ -856,27 +1003,73 @@
         }
         var html = '';
         targets.forEach(function (t) {
-            var last = lastResultFor(t.id);
-            var stateClass = targetStateClass(t, last);
-            var name = escapeHtml(t.name);
-            var id = escapeHtml(t.id);
-            html += '<li class="target' + (t.enabled ? '' : ' is-off') + '" data-id="' + id + '">'
-                + '<button class="target-main" type="button" data-action="edit-target" data-id="' + id + '" aria-label="Edit ' + name + '">'
-                + '<span class="type-tile type-' + typeClass(t.type) + '">' + iconFor(t.type) + '</span>'
-                + '<span class="target-copy">'
-                + '<span class="target-name">' + name + '</span>'
-                + '<span class="target-desc">' + escapeHtml(describeTarget(t)) + '</span>'
-                + '<span class="target-state ' + stateClass + '">' + escapeHtml(targetStateLine(t, last)) + '</span>'
-                + '</span>'
-                + '</button>'
-                + '<span class="target-tail">'
-                + (t.type === 'open' || t.type === 'freebuff' ? '<button class="check-mini" type="button" data-action="check-open" data-source="list" data-id="' + id + '" aria-label="Check ' + name + '">Check</button>' : '')
-                + '<button class="switch' + (t.enabled ? ' on' : '') + '" type="button" role="switch" aria-checked="' + (t.enabled ? 'true' : 'false') + '" aria-label="' + (t.enabled ? 'Switch off ' : 'Switch on ') + name + '" data-action="toggle-target" data-id="' + id + '"><span class="knob"></span></button>'
-                + '</span>'
-                + ((t.type === 'open' || t.type === 'freebuff') && openChecks[t.id] ? '<div class="check-result target-check-result">' + renderCheckResult(openChecks[t.id], { source: 'list', id: t.id }) + '</div>' : '')
-                + '</li>';
+            html += targetRowHtml(t, lastResultFor(t.id));
         });
         targetsList.innerHTML = html;
+    }
+
+    function renderTeamReport() {
+        var w = state ? state.lastTeamWake : null;
+        if (!w) {
+            teamReport.innerHTML = '<div class="log-card"><div class="log-empty">No team wake yet. Press <b>Wake team</b> or send <span class="cmd">wake team</span> to your bot. Each AI result will show here.</div></div>';
+            return;
+        }
+        var results = Array.isArray(w.results) ? w.results : [];
+        var total = typeof w.total === 'number' ? w.total : results.length;
+        var sentCount = typeof w.okCount === 'number' ? w.okCount : results.filter(function (r) { return r.status === 'sent'; }).length;
+        var html = '<div class="log-card">'
+            + '<div class="log-head"><div><div class="card-kicker">Last team wake</div><div class="log-time">' + escapeHtml(w.time || '') + '<span>' + escapeHtml(sourceLabel(w.source)) + '</span></div></div>'
+            + (total > 0 ? '<span class="log-score' + (sentCount === total ? '' : ' partial') + '">' + sentCount + ' sent of ' + total + '</span>' : '')
+            + '</div>'
+            + '<p class="log-summary">' + escapeHtml(w.summary || '') + '</p>';
+        if (results.length) {
+            html += '<ul class="log-list">';
+            results.forEach(function (r) {
+                var status = r.status || (r.ok ? 'sent' : 'failed');
+                var cls = status === 'sent' ? 'ok' : status === 'skipped' ? 'skip' : 'fail';
+                var icon = status === 'sent' ? ICONS.check : status === 'skipped' ? ICONS.pause : ICONS.cross;
+                html += '<li class="log-row' + (status === 'skipped' ? ' is-skipped' : '') + '">'
+                    + '<span class="result-icon ' + cls + '">' + icon + '</span>'
+                    + '<span class="log-row-copy"><strong>' + escapeHtml(r.name) + '</strong><span>' + escapeHtml(r.message) + '</span></span>'
+                    + '</li>';
+            });
+            html += '</ul>';
+        }
+        html += '</div>';
+        teamReport.innerHTML = html;
+    }
+
+    function renderTeam() {
+        var targets = (state.targets || []).filter(function (t) { return t.type === 'team'; });
+        var count = typeof state.teamCount === 'number' ? state.teamCount : 0;
+        teamCount.textContent = count + ' on';
+        var notice = '';
+        if (state.needsTeamHelper) {
+            notice = '<div class="notice warn"><span class="notice-icon">' + ICONS.alert + '</span>'
+                + '<span class="notice-copy"><strong>Helper off</strong><span>An AI app has no share-to-chat route. Turn on the Wake Hub helper so Wake Hub can type the words and tap Send.</span></span>'
+                + '<button class="btn ghost small" type="button" data-action="open-permission" data-kind="accessibility">Turn on helper</button></div>';
+        }
+        teamNotice.innerHTML = notice;
+        if (!targets.length) {
+            teamList.innerHTML = '<li class="empty-card"><strong>No AI team targets yet.</strong>Tap + Presets, then switch on the apps you have and tap Check.<br><button class="btn primary small" type="button" data-action="add-team-presets">+ Add AI presets</button></li>';
+        } else {
+            var html = '';
+            targets.forEach(function (t) {
+                html += targetRowHtml(t, lastResultFor(t.id));
+            });
+            teamList.innerHTML = html;
+        }
+        renderTeamReport();
+        updateTeamButton();
+    }
+
+    function updateTeamButton() {
+        if (!teamWakeBtn) return;
+        var count = state ? (state.teamCount || 0) : 0;
+        teamWakeBtn.disabled = teamBusy || wakeBusy || count === 0;
+        teamWakeBtn.classList.toggle('is-waking', teamBusy);
+        teamWakeBtn.setAttribute('aria-busy', teamBusy ? 'true' : 'false');
+        teamWakeBtn.textContent = teamBusy ? 'Waking team…' : count === 0 ? 'Wake team' : 'Wake team · ' + count + ' on';
     }
 
     function renderWakeLog() {
@@ -911,7 +1104,7 @@
     function updateWakeButton() {
         if (!wakeBtn) return;
         var count = state ? state.enabledCount : 0;
-        wakeBtn.disabled = wakeBusy || count === 0;
+        wakeBtn.disabled = wakeBusy || teamBusy || count === 0;
         wakeBtn.classList.toggle('is-waking', wakeBusy);
         wakeBtn.setAttribute('aria-busy', wakeBusy ? 'true' : 'false');
         wakeTitle.textContent = wakeBusy ? 'Waking…' : 'Wake all';
@@ -925,7 +1118,7 @@
     // ---------------------------------------------------------------------
 
     function startWake() {
-        if (wakeBusy || !state || state.enabledCount === 0) return;
+        if (wakeBusy || teamBusy || !state || state.enabledCount === 0) return;
         var res;
         try {
             res = JSON.parse(bridge.wakeAll());
@@ -958,10 +1151,55 @@
     function finishWake() {
         wakeBusy = false;
         updateWakeButton();
+        updateTeamButton();
         if (navigator.vibrate) {
             try { navigator.vibrate(20); } catch (e) { /* not available */ }
         }
         if (state && state.lastWake && state.lastWake.summary) showToast(state.lastWake.summary);
+    }
+
+    function startTeamWake() {
+        if (teamBusy || wakeBusy || !state || (state.teamCount || 0) === 0) return;
+        var res;
+        try {
+            res = JSON.parse(bridge.wakeTeam());
+        } catch (e) {
+            res = { error: 'Could not start the team wake.' };
+        }
+        if (res && res.error) {
+            showToast(res.error);
+            return;
+        }
+        teamStartedAt = state.lastTeamWake ? state.lastTeamWake.at : 0;
+        teamBusy = true;
+        updateWakeButton();
+        updateTeamButton();
+        pollWhileTeamWaking(Date.now() + 300000);
+    }
+
+    function pollWhileTeamWaking(deadline) {
+        refresh(false);
+        if (!teamBusy) return;
+        if (Date.now() >= deadline) {
+            teamBusy = false;
+            updateWakeButton();
+            updateTeamButton();
+            refresh(true);
+            showToast('Team wake is still running. Check the team report when it ends.');
+            return;
+        }
+        setTimeout(function () { pollWhileTeamWaking(deadline); }, 300);
+    }
+
+    function finishTeamWake() {
+        teamBusy = false;
+        updateWakeButton();
+        updateTeamButton();
+        refresh(true);
+        if (navigator.vibrate) {
+            try { navigator.vibrate(20); } catch (e) { /* not available */ }
+        }
+        if (state && state.lastTeamWake && state.lastTeamWake.summary) showToast(state.lastTeamWake.summary);
     }
 
     // ---------------------------------------------------------------------
@@ -1063,13 +1301,21 @@
 
     function updateHelperBlock() {
         if (!helperBlock) return;
-        var isFreebuff = typeSelect.value === 'freebuff';
-        helperBlock.hidden = !isFreebuff;
-        if (!isFreebuff) return;
+        var type = typeSelect.value;
+        var isFreebuff = type === 'freebuff';
+        var isTeam = type === 'team';
+        helperBlock.hidden = !(isFreebuff || isTeam);
+        if (!(isFreebuff || isTeam)) return;
         var on = !!(state && state.permissions && state.permissions.accessibility);
-        helperHelp.textContent = on
-            ? 'Freebuff helper is on. Wake words go into the Freebuff message box and get sent.'
-            : 'Freebuff helper is off. Turn it on in Settings > Accessibility so Wake Hub can type the words and tap Send.';
+        if (isFreebuff) {
+            helperHelp.textContent = on
+                ? 'Freebuff helper is on. Wake words go into the Freebuff message box and get sent.'
+                : 'Freebuff helper is off. Turn it on in Settings > Accessibility so Wake Hub can type the words and tap Send.';
+        } else {
+            helperHelp.textContent = on
+                ? 'Wake Hub helper is on. Apps with no share-to-chat route get the words typed and Send tapped.'
+                : 'Wake Hub helper is off. Turn it on in Settings > Accessibility so Wake Hub can type and tap Send in apps with no share route.';
+        }
         helperBtn.hidden = on;
     }
 
@@ -1080,7 +1326,7 @@
         valueHelp.textContent = spec.help;
         valueInput.inputMode = spec.inputmode || 'text';
         extraWrap.hidden = !spec.extra;
-        var canCheck = typeSelect.value === 'open' || typeSelect.value === 'freebuff';
+        var canCheck = typeSelect.value === 'open' || typeSelect.value === 'freebuff' || typeSelect.value === 'team';
         if (openCheckWrap) openCheckWrap.hidden = !canCheck;
         if (!canCheck) setEditorCheck(null);
         if (spec.extra) {
@@ -1246,6 +1492,20 @@
             }
         } else if (action === 'add-target') {
             openTargetEditor(null);
+        } else if (action === 'add-team-presets') {
+            if (!state) return;
+            if (state.preview) {
+                callState('addTeamPresets', undefined, 'AI team presets added.');
+                return;
+            }
+            var havePreset = {};
+            (state.targets || []).forEach(function (t) { havePreset[t.id] = true; });
+            var missingPreset = TEAM_PRESET_IDS.some(function (id) { return !havePreset[id]; });
+            if (!missingPreset) {
+                showToast('AI team presets are already in the list.');
+                return;
+            }
+            callState('addTeamPresets', undefined, 'AI team presets added. Switch on the apps you have.');
         } else if (action === 'edit-target') {
             openTargetEditor(el.getAttribute('data-id'));
         } else if (action === 'toggle-target') {
@@ -1317,6 +1577,7 @@
     });
 
     wakeBtn.addEventListener('click', startWake);
+    if (teamWakeBtn) teamWakeBtn.addEventListener('click', startTeamWake);
 
     settingsModal.addEventListener('click', function (event) {
         if (event.target === settingsModal) closeModal();
@@ -1369,6 +1630,12 @@
         if (typeSelect.value === 'freebuff' && !PACKAGE_RE.test(valueInput.value.trim())) {
             valueInput.value = 'com.freebuff.app';
         }
+        if (typeSelect.value === 'team' && !PACKAGE_RE.test(valueInput.value.trim())) {
+            valueInput.value = '';
+        }
+        if (typeSelect.value === 'team' && !extraInput.value.trim()) {
+            extraInput.value = 'team';
+        }
         syncEditorFields();
         setTargetError('');
     });
@@ -1380,7 +1647,7 @@
 
     valueInput.addEventListener('input', function () {
         setTargetError('');
-        if (typeSelect.value === 'open' || typeSelect.value === 'freebuff') setEditorCheck(null);
+        if (typeSelect.value === 'open' || typeSelect.value === 'freebuff' || typeSelect.value === 'team') setEditorCheck(null);
     });
     nameInput.addEventListener('input', function () { setTargetError(''); });
     extraInput.addEventListener('input', function () { setTargetError(''); });
@@ -1410,7 +1677,7 @@
     }
     pollTimer = setInterval(function () {
         if (document.hidden) return;
-        if (!wakeBusy) refresh(false);
+        if (!wakeBusy && !teamBusy) refresh(false);
     }, 1500);
     void pollTimer;
 })();

@@ -28,6 +28,11 @@
         </intent>
         <package android:name="com.viscouspot.gitsync" />
         <package android:name="com.freebuff.app" />
+        <package android:name="com.google.android.apps.bard" />
+        <package android:name="com.facebook.stella" />
+        <package android:name="com.openai.chatgpt" />
+        <package android:name="com.anthropic.claude" />
+        <package android:name="com.xai.grok" />
         <package android:name="net.dinglisch.android.taskerm" />
         <package android:name="net.dinglisch.android.tasker" />
         <package android:name="net.dinglisch.android.taskercupcake" />

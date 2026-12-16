@@ -4,9 +4,9 @@ One Telegram text wakes a list of apps and tools on one Android phone.
 
 Wake Hub is one small Android app. It talks to your own Telegram bot, keeps the list on the phone, and runs the list when you text `wake all`. There is no server of ours, no subscription, no root, and no new account.
 
-**Download:** [wake-hub-v0.2.0.apk](https://github.com/michaellearns30-ship-it/wake-hub/releases/download/v0.2.0/wake-hub-v0.2.0.apk)
+**Download:** [wake-hub-v0.3.0.apk](https://github.com/michaellearns30-ship-it/wake-hub/releases/download/v0.3.0/wake-hub-v0.3.0.apk)
 
-v0.2.0 adds a free **Send to Freebuff** target. When a wake has words, for example `wake buffy: check the school email`, Wake Hub opens Freebuff, types those words into the Freebuff message box, and taps Send. It uses a small accessibility helper inside Wake Hub itself. There is no paid plugin and no root. The helper only reads the Freebuff screen (`com.freebuff.app`), and only while a wake sends words. Version name 0.2.0, version code 5. It uses the same signing key as v0.1.0 through v0.1.3, so it installs over v0.1.3 and keeps your list.
+v0.3.0 adds a **team wake** for the other AI helpers. Wake Hub reads a small shared queue in Supabase, gives each AI its own short message, and wakes the apps one at a time. It tries Android's share intent first, so most apps get the words without any typing. If an app has no share-to-chat route, the Wake Hub helper types the words and taps Send, then presses Home. It stops at the first app that fails and says which app failed. Version name 0.3.0, version code 6. It uses the same signing key as v0.1.0 through v0.2.0, so it installs over v0.2.0 and keeps your list.
 
 ## What it does
 
@@ -17,8 +17,12 @@ v0.2.0 adds a free **Send to Freebuff** target. When a wake has words, for examp
 - Runs a Tasker task.
 - Sends an Android broadcast for another automation tool.
 - Runs the same list from the **Wake all** button.
-- Checks an **Open an app** or **Send to Freebuff** target without opening the app.
-- Offers a **Use** button for each other Telegram-like package that Check can see.
+- Reads the shared `wake_queue` row and wakes the AI team from **Wake team** or `wake team`.
+- Gives each AI its own message from the shared queue.
+- Tries a share intent first, then the accessibility helper, one app at a time.
+- Marks each queue message done or failed in the shared row.
+- Checks an **Open an app**, **Send to Freebuff**, or **AI team wake** target without opening the app.
+- Shows whether an AI app has a share-to-chat route.
 - Shows a plain report: what worked, what failed, and why.
 
 The list is edited on the phone. The app has one screen and one settings sheet.
@@ -28,6 +32,7 @@ The list is edited on the phone. The app has one screen and one settings sheet.
 - An Android phone. Built and tested for Android 15, which the OnePlus 12 uses.
 - Telegram on the phone.
 - Freebuff on the phone, for the **Send to Freebuff** target.
+- Optional: Gemini, Meta AI (Muse), ChatGPT, Claude, and Grok, for the AI team.
 - Optional: GitSync and Tasker, if you want those targets.
 
 ## Install on the OnePlus 12
@@ -53,43 +58,144 @@ The first `wake all` links that chat to the phone. After that, other chats are i
 
 ## Set up Freebuff (one time)
 
-1. Install v0.2.0 over v0.1.3. Your list stays.
+1. Install v0.3.0 over v0.2.0. Your list stays.
 2. Open Wake Hub and tap **+ Add** (or tap the built-in **Buffy** target and switch it on).
 3. Set **Name** to `Buffy`, **What it does** to **Send to Freebuff**, and leave **App package name** as `com.freebuff.app`. **Default words** are optional. Switch on **On for Wake all**, then tap **Save**.
 4. Tap **Buffy** in the list to open the editor. If the helper is off, tap **Turn on helper**. This opens Android's Accessibility settings.
 5. If Android blocks the switch with **Restricted settings**, tap **OK** once. Then open **Settings > Apps > Wake Hub > three dots (More) > Allow restricted settings**, confirm with your lock, and go back to **Settings > Accessibility**.
-6. Under **Downloaded apps** or **Installed apps**, open **Wake Hub** and turn on **Wake Hub Freebuff helper**. Confirm the Android warning.
+6. Under **Downloaded apps** or **Installed apps**, open **Wake Hub** and turn on **Wake Hub AI helper**. Confirm the Android warning.
 7. Go back to Wake Hub. The target line should say **Helper on**. You can also send `status` to your bot; the reply includes `Freebuff helper: on.`
 
 The exact menu words can differ on OxygenOS. Look for **Accessibility**, **Downloaded apps**, and **Allow restricted settings**.
+
+## Set up the AI team (one time)
+
+1. Open Wake Hub and scroll to **AI team**.
+2. Tap **+ Presets**. This adds Gemini, Muse, ChatGPT, Claude, and Grok to the list. They start off.
+3. Switch on only the apps that are installed on the phone.
+4. Tap **Check** on each app. The result shows:
+   - `Package visible: yes` or `no`.
+   - `Share-to-chat route (ACTION_SEND text): yes` or `no`.
+   - If the answer is `no`, Wake Hub needs the helper to type the words and tap Send.
+5. If any switched-on app has no share route, tap **Turn on helper** in the AI team notice. This is the same **Wake Hub AI helper** as Freebuff.
+6. The target line shows one of these:
+   - `Installed · share route` — the app takes the words through Android share.
+   - `Installed · helper typing` — the helper will type and tap Send.
+   - `Installed · helper off` — turn on the helper, or the team wake will stop at this app.
+   - `App not installed` — switch this target off, or install the app.
+
+The built-in packages are:
+
+| AI | Package |
+| --- | --- |
+| Gemini | `com.google.android.apps.bard` |
+| Muse (Meta AI) | `com.facebook.stella` |
+| ChatGPT | `com.openai.chatgpt` |
+| Claude | `com.anthropic.claude` |
+| Grok | `com.xai.grok` |
+
+Wajo and Fo can be added later as **AI team wake** targets when their package names are known. The helper config must also include their packages in a later build.
+
+## The shared wake queue
+
+Wake Hub reads one small row in the same Supabase table the Workshop uses:
+
+- URL: `https://tlkvwteyhlplrnszjhqv.supabase.co`
+- Table: `public.workshop_ledger`
+- Row: `wake_queue`
+- Key: the publishable key. No secret key is used.
+
+The row has this shape:
+
+```json
+{
+  "schema": 1,
+  "queues": {
+    "team": {
+      "messages": [
+        {
+          "id": "team-20261216-gemini",
+          "to": "Gemini",
+          "text": "Workshop: check the terrain bench. Glade: check the seam test.",
+          "status": "pending"
+        },
+        {
+          "id": "team-20261216-chatgpt",
+          "to": "ChatGPT",
+          "workshop": "Review the new form.",
+          "glade": "Check the light pass.",
+          "status": "pending"
+        }
+      ]
+    }
+  }
+}
+```
+
+- `id` is required. Wake Hub uses it to mark the message done or failed.
+- `to` is the AI name. It can be `Gemini`, `Muse`, `ChatGPT`, `Claude`, or `Grok`.
+- `text` is the full short message. If `text` is missing, Wake Hub builds one from `workshop` and `glade`.
+- `status` starts as `pending`. Wake Hub changes it to `done` or `failed`, and adds `doneAt` and `error`.
+- A target's **Queue name** is `team` by default. A different queue name lets one AI read its own queue. A message without `to` goes to the target that reads that queue.
+- Wake Hub reads the row only when it hears `wake team`, when you tap **Wake team**, or when you send `team status`. It does not poll in the background.
+
+Buffy can add the messages before it sends `wake team`. One simple way is a Supabase REST upsert with the publishable key:
+
+```bash
+curl -X POST 'https://tlkvwteyhlplrnszjhqv.supabase.co/rest/v1/workshop_ledger' \
+  -H 'apikey: sb_publishable_rqTZkbcMU_wDP2Gx3bAlGA_93DZvSr8' \
+  -H 'Authorization: Bearer sb_publishable_rqTZkbcMU_wDP2Gx3bAlGA_93DZvSr8' \
+  -H 'Content-Type: application/json' \
+  -H 'Prefer: resolution=merge-duplicates,return=minimal' \
+  -d '{"id":"wake_queue","data":{"schema":1,"queues":{"team":{"messages":[{"id":"team-1-gemini","to":"Gemini","text":"Workshop: check the bench. Glade: check the seam.","status":"pending"}]}}}}'
+```
+
+The publishable key can read and write this row. Keep the queue short and do not put passwords, tokens, or private data in it.
 
 ## Wake it
 
 - From Telegram: send `wake all`.
 - From Telegram with words for Freebuff: send `wake buffy: check the school email`.
 - From Telegram with words for Freebuff and all other targets: send `wake all: check the school email`.
+- From Telegram for the AI team: send `wake team`.
+- From Telegram to see the queue: send `team status`.
 - From the phone: open Wake Hub and tap **Wake all**.
+- From the phone for the AI team: open Wake Hub and tap **Wake team**.
 
 With words, Wake Hub opens Freebuff, waits for its message box, types the words, and taps Send. The reply names the result, for example `✓ Buffy — Sent to Freebuff: check the school email`.
 
 Other ways to use the Buffy target:
 
 - `wake buffy` with no words uses the target's **Default words**. If those are blank, Wake Hub only opens Freebuff.
-- If the helper is off, Wake Hub does not open Freebuff for a text wake. The reply says `Could not open` or `Could not send. Turn on the Wake Hub helper in Accessibility settings.`
+- If the helper is off, Wake Hub does not open Freebuff for a text wake. The reply says `Could not send. Turn on the Wake Hub helper in Accessibility settings.`
 - If the helper cannot find the text box or the Send button, the report says which step failed. That message helps find a Freebuff screen that needs a new rule.
 
 ## Commands
 
 | Text | What it does |
 | --- | --- |
-| `wake all` | Runs every target that is switched on. |
-| `wake <name>` | Runs one target. The first word of the name is enough. Example: `wake gitsync`. |
+| `wake all` | Runs every normal target that is switched on. AI team targets are skipped. |
+| `wake <name>` | Runs one normal target. The first word of the name is enough. Example: `wake gitsync`. |
 | `wake <name>: <words>` | Runs one target and sends the words to Freebuff. Example: `wake buffy: check the school email`. |
-| `wake all: <words>` | Runs every target that is switched on and sends the words to Freebuff. |
-| `status` | Shows the listener state, the Freebuff helper state, and the last wake. |
+| `wake all: <words>` | Runs every normal target that is switched on and sends the words to Freebuff. |
+| `wake team` | Reads the shared queue and wakes the switched-on AI team, one app at a time. |
+| `team status` | Reads the shared queue and names what was sent, what failed, and what is still pending. |
+| `status` | Shows the listener state, the Freebuff helper state, the AI team, and the last wake. |
 | `help` | Shows the command list. |
 
 Ordinary chat is ignored. Only the linked chat can run commands.
+
+## How the team wake works
+
+- Wake Hub reads the `wake_queue` row once, at the start of `wake team` or **Wake team**.
+- It takes the switched-on AI targets in list order. It never wakes two apps at the same time.
+- For each target, it picks the first pending message for that AI in the target's queue.
+- It tries a share intent first: `ACTION_SEND` with `text/plain`. This hands the words straight to the app, with no typing.
+- If the app has no share route, it opens the app, waits for the message box, types the words, taps Send, checks that the box cleared, and presses Home.
+- After a helper send it waits 15 seconds before the next app. After a share send it waits about 2.5 seconds and goes Home.
+- It marks the message `done` right after a send. If a send fails, it marks the message `failed`, stops, and names the app in the report. Later apps are not tried.
+- If the row cannot be updated, Wake Hub keeps the message id on the phone so it does not send the same message twice from this phone.
+- If an app has no share route and the helper is off, the report says `No share-to-chat route for <package>. Turn on the Wake Hub helper in Accessibility settings.`
 
 ## Add or change targets
 
@@ -98,8 +204,9 @@ Tap **+ Add** on the main screen.
 | Type | What to enter |
 | --- | --- |
 | **Phone notification** | The notification text. The target name is the title. |
-| **Open an app** | The app package, for example `org.telegram.messenger` or `org.telegram.messenger.web`. A deep link is optional. Wake Hub tries the deep link, the launch intent, the launcher activity, `tg://` for Telegram when the deep link is blank, then a plain launch by package name. The reply names the route that worked. Tap **Check** in the list or the editor to see a dry test: package visible or not, package path, launch activity, and **Display over other apps**. If Check finds other Telegram-like packages, tap **Use** to put one in the target. |
+| **Open an app** | The app package, for example `org.telegram.messenger` or `org.telegram.messenger.web`. A deep link is optional. Wake Hub tries the deep link, the launch intent, the launcher activity, `tg://` for Telegram when the deep link is blank, then a plain launch by package name. The reply names the route that worked. Tap **Check** in the list or the editor to see a dry test: package visible or not, package path, launch activity, **Display over other apps**, and the share route. If Check finds other Telegram-like packages, tap **Use** to put one in the target. |
 | **Send to Freebuff** | The app package. It is filled in as `com.freebuff.app`. **Default words** are optional. With words after a colon in the Telegram text, Wake Hub opens Freebuff, types the words, and taps Send. Tap **Check** to see the package info, and **Turn on helper** if the accessibility helper is off. |
+| **AI team wake** | The AI app package and the queue name (default `team`). Tap **Check** to see whether the app is installed and whether it has a share-to-chat route. Switch it on to include it in **Wake team**. |
 | **GitSync sync** | Repo number (blank for the default repo) and an optional commit message. |
 | **Run a Tasker task** | The exact task name. In Tasker, turn on **Preferences > Misc > Allow External Access**. |
 | **Send an Android broadcast** | The action name, and an optional package to limit it to one app. |
@@ -114,45 +221,41 @@ Do these once after you connect Telegram:
 
 - **Notifications:** allow them. The wake notification and the listener notice need this.
 - **Display over other apps:** allow it. On some phones Android needs it to open an app while Wake Hub is in the background. The **Check** button shows whether it is on. If Wake Hub cannot open an app from Telegram and this setting is off, the reply gives the reason and adds `Also allow "Display over other apps" for Wake Hub.`
-- **Freebuff helper (Accessibility):** turn on **Wake Hub Freebuff helper** in Android's Accessibility settings. See **Set up Freebuff** above. Android 13 and later may ask you to allow restricted settings for a sideloaded app first.
+- **Wake Hub AI helper (Accessibility):** turn on **Wake Hub AI helper** in Android's Accessibility settings. See **Set up Freebuff** above. Android 13 and later may ask you to allow restricted settings for a sideloaded app first.
 - **Battery:** set Wake Hub to unrestricted. On OxygenOS, open **Settings > Apps > Wake Hub > Battery** and allow background activity. If your version has **Auto-launch**, turn it on too.
 
 The app shows an **Allow** (or **Turn on helper**) button for each setting it still needs.
 
-## How the Freebuff helper works
+## How the Wake Hub AI helper works
 
 - It is an Android `AccessibilityService` inside Wake Hub. The phone does not need root, and you do not need Tasker, AutoInput, or any paid plugin.
-- Its config limits it to the Freebuff package `com.freebuff.app`. It does not watch other apps.
-- When a wake has words, Wake Hub opens Freebuff and asks the helper to act. The helper looks for the visible text box, sets the words with Android's set-text action, and taps a visible clickable control whose text, description, or id looks like Send. If set-text is not accepted, it tries a paste. If the Send button has no name, it tries the keyboard Send action and then a clickable control on the right of the text box.
-- The helper does not run on its own and does not read the screen when no wake is sending words.
-- If Freebuff changes its screen, the helper may need a new rule. The wake report says which step failed: no text box, could not type, no Send button, or the words stayed in the box.
+- Its config limits it to Freebuff and the five built-in AI packages. It does not watch other apps.
+- When a wake has words, Wake Hub opens the app and asks the helper to act. The helper looks for the visible text box, sets the words with Android's set-text action, and taps a visible clickable control whose text, description, or id looks like Send. If set-text is not accepted, it tries a paste. If the Send button has no name, it tries the keyboard Send action and then a clickable control on the right of the text box.
+- For a team wake, it presses Home after the send. It does not run on its own and does not read the screen when no wake is sending words.
+- If an app changes its screen, the helper may need a new rule. The wake report says which step failed: no text box, could not type, no Send button, or the words stayed in the box.
 
 ## What is tested
 
-- 15 core tests pass: command parsing (including `wake <name>: <words>` and `wake all: <words>`), target checks, list JSON, target selection, chat linking, token shape, Telegram client against a fake server, Telegram error handling, open-app launch order, open-app error text, open-app Check lines, Telegram preset package pick, Freebuff word choice and send-label matching, Freebuff preset and service declaration, and manifest app visibility.
-- Open-app launch order is tested with a fake starter. A normal app tries the launch intent, the launcher activity, then the package intent. Telegram with a blank deep link adds the `tg://` link before the package intent. A deep link you set is tried first and does not add a second `tg://` step. The first step that works wins and is named in the reply. When Android gives no launch intent or launcher activity, the remaining steps are still tried.
-- Error text is tested for a hidden package (`Package not visible: Wake Hub cannot see ...`), a visible package with no launch activity (`No launch activity found for ...`), a background security block (`Blocked by Android (background start): SecurityException...`), and a real `ActivityNotFoundException`. The reply never says `not installed`.
-- Check lines are tested for a hidden package (visible `no`, path `not found`, activity `none`, overlay `off`, other Telegram-like packages) and a visible package (path, activity, launch intent, overlay `on`).
-- The Telegram preset pick is tested: standard first when both names are visible, web when only web is visible, standard when only standard is visible, and standard when neither is visible.
-- Freebuff rules are tested: wake words win over default words, default words are used when the wake has no words, long words are trimmed, send labels match `Send`, `Send message`, `send_button`, `btn_send`, and `submit`, and do not match `Settings`, `Attach file`, or `messages`. The Freebuff preset uses `com.freebuff.app`, starts off, and the manifest declares the helper with the `BIND_ACCESSIBILITY_SERVICE` permission and a config limited to `com.freebuff.app`.
-- Manifest test checks `QUERY_ALL_PACKAGES` and the `<queries>` block for launch and deep-link intents.
-- 42 browser UI checks pass at 360, 390, and 412 px wide (from v0.1.0; later page edits are checked for syntax only).
-- On an Android 15 emulator (v0.1.0): the APK installs and opens; Wake all posts a real notification; the overlay and battery buttons open the correct Android screens; a fake token starts the foreground listener and shows a clear "Telegram rejected the bot token" message.
-- On the Android 15 emulator (v0.1.2): the APK installs over v0.1.1 and keeps the target list. A Settings target with a bad deep link falls back and reports `Working. Opened with the launch intent.` A missing package reports `Could not open. Package not visible: Wake Hub cannot see com.example.not.installed.` The **Check** button in the list and editor shows the package visibility, path, launch activity, launch intent, and **Display over other apps** status. Version 0.1.2, code 3.
-- On the Android 15 emulator (v0.1.3): the APK installs over v0.1.2 and keeps the target list. With a test package named `org.telegram.messenger.web` installed, the first-run **Open Telegram** preset uses `org.telegram.messenger.web`. With no Telegram-like package installed, it uses `org.telegram.messenger`. Check on a hidden `org.telegram.messenger` shows the other package with a **Use** button. In the editor, **Use** fills the package field. In the list, **Use** saves the package and Check then shows `Package visible: yes`. Version 0.1.3, code 4.
-- On the Android 15 emulator (v0.2.0): the APK installs over v0.1.3. Version 0.2.0, code 5. The editor shows **Send to Freebuff**, the package `com.freebuff.app`, default words, Check, and the helper status. With the helper switched on in the emulator and a test app named `com.freebuff.app` installed (one text box and a **Send** button), **Wake all** on a **Buffy** target with default words `check the school email` opened the test app, typed the words into the box, tapped Send, and the test app logged `SENT:check the school email`. The wake report showed `Woken 1 of 1` and `Buffy — Sent to Freebuff: check the school email`. With the helper off, the wake failed with `Could not send. Turn on the Wake Hub helper in Accessibility settings.` The wake words from a Telegram-style `wake buffy: ...` text are covered by core tests only.
-- The v0.2.0 APK is signed with the same key as v0.1.0 through v0.1.3, and `apksigner verify` passes with the same certificate SHA-256.
+- 18 core tests pass: command parsing (including `wake team` and `team status`), target checks, list JSON, target selection, chat linking, token shape, Telegram client against a fake server, Telegram error handling, open-app launch order, open-app error text, open-app Check lines, Telegram preset package pick, Freebuff word choice and send-label matching, Freebuff preset and service declaration, team queue rules, team presets and selection, the wake queue client against a fake Supabase server, and manifest app visibility.
+- Team queue rules are tested: a message with `to` goes only to that AI, `Meta AI (Muse)` matches Muse, a dedicated queue without `to` works, `workshop` and `glade` are joined into one short message, done and failed messages are not picked again, and the status update keeps a message added by another writer.
+- The wake queue client is tested against a fake HTTP server: it reads the row, sends the publishable key, saves done and failed status, keeps a new message added between reads, returns a clear error for a bad key, and returns a clear error when the row is missing.
+- Manifest tests check `QUERY_ALL_PACKAGES`, the `<queries>` block, the five AI package names, and the helper package limit.
+- On an Android 15 emulator (v0.3.0): the APK installs over v0.2.0. Version 0.3.0, code 6. **+ Presets** adds Gemini, Muse, ChatGPT, Claude, and Grok. **Check** on a test Gemini app shows `Share-to-chat route: no`; **Check** on a test ChatGPT app shows `Share-to-chat route: yes`.
+- On the same emulator, with a live `wake_queue` row and two pending messages, **Wake team** sent Gemini through the helper (the test app logged `SENT:Workshop: test the Gemini route. Glade: test the Gemini route.`), waited 15 seconds, then sent ChatGPT through the share intent (the test app logged `SHARE:Workshop: test the ChatGPT share route. Glade: test the ChatGPT share route.`). Both queue messages changed to `done` with a `doneAt` time. The report showed `2 sent of 2`, `Gemini — Sent by helper typing.`, and `ChatGPT — Sent by share.`
+- On the same emulator, a pending Claude message with Claude not installed stopped the team wake at Claude. The report showed `failed at Claude` and `No share-to-chat route for com.anthropic.claude. Could not open. Package not visible: Wake Hub cannot see com.anthropic.claude.` The queue message changed to `failed`.
+- On the same emulator, **Wake all** still sent the Buffy default words to the test Freebuff app (`SENT:check the school email`).
+- The v0.3.0 APK is signed with the same key as v0.1.0 through v0.2.0, and `apksigner verify` passes with the same certificate SHA-256.
 
 ## What is not tested
 
 - A real OnePlus 12. All device tests used an Android 15 emulator.
-- The real Freebuff app. The emulator used a test app with one text box and a labeled **Send** button. The real Freebuff screen may have a different text box, a different Send button, or an extra screen before the message box.
+- The real Gemini, Meta AI (Muse), ChatGPT, Claude, and Grok apps. The emulator used small test apps. The real apps may have different share targets, different text boxes, or an extra screen before the message box.
+- The real share-to-chat screens. The test ChatGPT app logged the shared text, but it did not show a real chat composer.
+- A real Telegram text for `wake team` or `team status`. The command parsing and routing are covered by unit tests only.
+- A real queue written by Buffy. The emulator used a test queue written with the publishable key.
+- Wajo and Fo. Their package names are not known yet.
 - The OxygenOS Accessibility settings screens and the **Allow restricted settings** step on the OnePlus 12. The emulator turned the helper on with `adb`, not by hand in Settings.
-- A real Telegram text with words on the phone. The word parsing and passing are covered by unit tests, and the typing/sending path was run with the target's default words on the emulator.
-- Opening Freebuff from a real Telegram wake while Wake Hub is in the background on a real phone.
-- A real Telegram app in the emulator. Telegram was not installed, so the explicit launcher activity and `tg://` routes are covered by unit tests only.
-- A real Telegram bot and a real text (v0.1.0 was checked by Mike on his phone: notification, GitSync and Tasker worked).
-- A real GitSync sync and a real Tasker task in the emulator. Neither app was installed on the emulator.
+- Long team wakes with all five real apps, heat, battery use, and OxygenOS background limits. If the phone gets heavy, test on the older OnePlus 8T.
 - Delivery with the screen off for hours, and OxygenOS battery management.
 - Any phone other than Android.
 
@@ -166,7 +269,7 @@ export ANDROID_HOME=/path/to/android-sdk
 bash build.sh
 ```
 
-The script writes `dist/wake-hub-v0.2.0.apk`. Without signing files it writes an unsigned APK for a compile check. The signing key and passwords are kept in a private repo, not in this one. `signing/` is ignored.
+The script writes `dist/wake-hub-v0.3.0.apk`. Without signing files it writes an unsigned APK for a compile check. The signing key and passwords are kept in a private repo, not in this one. `signing/` is ignored.
 
 Run the core tests:
 
@@ -178,12 +281,13 @@ JAVA_HOME=/path/to/jdk17 bash tests/run-tests.sh
 
 - The bot token is stored in the app's private storage. It is not in this repo and is not sent anywhere except Telegram.
 - The bot token is a password. Anyone who has it can control the bot. If it leaks, open BotFather and use `/revoke`.
-- The Freebuff helper uses Android Accessibility. Android shows a warning when you turn it on. The helper is limited to the Freebuff package and reads the screen only when a wake sends words.
+- The Supabase publishable key is in the app. It can read and write the `wake_queue` row. Do not put secrets in that row.
+- The Wake Hub AI helper uses Android Accessibility. Android shows a warning when you turn it on. The helper is limited to Freebuff and the five built-in AI packages, and reads the screen only when a wake sends words.
 - One phone per bot token.
 - No analytics, no ads, no server of ours.
 - Android can delay background network. The battery setting above helps.
 - The GitSync intent is not an official public API. A GitSync update can change it.
-- Freebuff can change its screen and break the helper. The wake report names the failed step.
+- Freebuff and the AI apps can change their screens and break the helper. The wake report names the failed step.
 - Android can still block some background app opens, even with the overlay permission.
 - This is an Android app. It does not run on iOS.
 

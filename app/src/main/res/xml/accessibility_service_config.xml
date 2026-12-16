@@ -6,4 +6,4 @@
     android:canRetrieveWindowContent="true"
     android:description="@string/helper_description"
     android:notificationTimeout="100"
-    android:packageNames="com.freebuff.app" />
+    android:packageNames="com.freebuff.app,com.google.android.apps.bard,com.facebook.stella,com.openai.chatgpt,com.anthropic.claude,com.xai.grok" />

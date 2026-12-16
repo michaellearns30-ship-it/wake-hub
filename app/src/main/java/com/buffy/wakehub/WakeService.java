@@ -242,6 +242,16 @@ public class WakeService extends Service {
         }
 
         @Override
+        public String wakeTeam(String source) {
+            return WakeRunner.teamWakeSync(WakeService.this.getApplicationContext(), source);
+        }
+
+        @Override
+        public String describeTeamStatus() {
+            return WakeRunner.teamStatusSync(WakeService.this);
+        }
+
+        @Override
         public String describeStatus() {
             return WakeRunner.statusSummary(WakeService.this);
         }

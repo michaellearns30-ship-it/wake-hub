@@ -21,6 +21,7 @@ public final class Target {
     public static final String TYPE_TASKER = "tasker";
     public static final String TYPE_BROADCAST = "broadcast";
     public static final String TYPE_FREEBUFF = "freebuff";
+    public static final String TYPE_TEAM = "team";
     public static final int MAX_TARGETS = 20;
     public static final int MAX_NAME = 40;
     public static final int MAX_VALUE = 300;
@@ -63,6 +64,7 @@ public final class Target {
             case TYPE_TASKER:
             case TYPE_BROADCAST:
             case TYPE_FREEBUFF:
+            case TYPE_TEAM:
                 return true;
             default:
                 return false;
@@ -106,6 +108,14 @@ public final class Target {
             case TYPE_FREEBUFF:
                 if (!PACKAGE.matcher(value).matches()) {
                     return "Enter an app package like com.freebuff.app.";
+                }
+                return null;
+            case TYPE_TEAM:
+                if (!PACKAGE.matcher(value).matches()) {
+                    return "Enter an app package like com.google.android.apps.bard.";
+                }
+                if (!extra.isEmpty() && !TeamPlan.validQueueName(extra)) {
+                    return "Queue name can use letters, numbers, dots, dashes and underscores, up to 40 characters.";
                 }
                 return null;
             default:
@@ -171,6 +181,8 @@ public final class Target {
         List<Target> out = new ArrayList<>();
         for (Target t : all) {
             if (!t.enabled) continue;
+            // AI team targets run only from "wake team", never from "wake all".
+            if (TYPE_TEAM.equals(t.type)) continue;
             if (f.isEmpty() || f.equals("all")) {
                 out.add(t);
                 continue;
@@ -179,6 +191,32 @@ public final class Target {
             String id = t.id.toLowerCase(Locale.ROOT);
             if (n.equals(f) || n.startsWith(f + " ") || id.equals(f)) out.add(t);
         }
+        return out;
+    }
+
+    /** Switched-on AI team targets, in list order. */
+    public static List<Target> teamTargets(List<Target> all) {
+        List<Target> out = new ArrayList<>();
+        if (all == null) return out;
+        for (Target t : all) {
+            if (t.enabled && TYPE_TEAM.equals(t.type)) out.add(t);
+        }
+        return out;
+    }
+
+    /** The built-in AI team presets. Mike switches on the apps he has. */
+    public static List<Target> teamPresets() {
+        List<Target> out = new ArrayList<>();
+        out.add(new Target("gemini-team", "Gemini", TYPE_TEAM,
+                "com.google.android.apps.bard", TeamPlan.DEFAULT_QUEUE, false));
+        out.add(new Target("muse-team", "Muse", TYPE_TEAM,
+                "com.facebook.stella", TeamPlan.DEFAULT_QUEUE, false));
+        out.add(new Target("chatgpt-team", "ChatGPT", TYPE_TEAM,
+                "com.openai.chatgpt", TeamPlan.DEFAULT_QUEUE, false));
+        out.add(new Target("claude-team", "Claude", TYPE_TEAM,
+                "com.anthropic.claude", TeamPlan.DEFAULT_QUEUE, false));
+        out.add(new Target("grok-team", "Grok", TYPE_TEAM,
+                "com.xai.grok", TeamPlan.DEFAULT_QUEUE, false));
         return out;
     }
 
@@ -201,6 +239,7 @@ public final class Target {
                 "Wake Up", "", false));
         out.add(new Target("freebuff-send", "Buffy", TYPE_FREEBUFF,
                 FreebuffPlan.PACKAGE, "", false));
+        out.addAll(teamPresets());
         return out;
     }
 }

@@ -132,6 +132,35 @@ public final class WebBridge {
     }
 
     @JavascriptInterface
+    public String wakeTeam() {
+        try {
+            WakeRunner.wakeTeamAsync(activity.getApplicationContext(), WakeRunner.SOURCE_BUTTON, null);
+            return "{\"ok\":true}";
+        } catch (Exception e) {
+            return State.error("Could not start the team wake.");
+        }
+    }
+
+    @JavascriptInterface
+    public String addTeamPresets() {
+        try {
+            List<Target> current = Store.targets(activity);
+            java.util.Set<String> have = new java.util.HashSet<>();
+            for (Target t : current) have.add(t.id);
+            java.util.List<Target> next = new java.util.ArrayList<>(current);
+            for (Target preset : Target.teamPresets()) {
+                if (have.contains(preset.id)) continue;
+                if (next.size() >= Target.MAX_TARGETS) break;
+                next.add(preset);
+            }
+            Store.saveTargets(activity, next);
+            return State.build(activity).toString();
+        } catch (Exception e) {
+            return State.error("Could not add the AI team presets.");
+        }
+    }
+
+    @JavascriptInterface
     public String openPermission(String kind) {
         try {
             activity.openPermission(kind == null ? "" : kind);

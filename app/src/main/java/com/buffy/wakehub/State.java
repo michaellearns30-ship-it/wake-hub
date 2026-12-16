@@ -72,10 +72,13 @@ public final class State {
             JSONArray targetArray = new JSONArray();
             boolean needsOverlay = false;
             boolean needsHelper = false;
+            boolean needsTeamHelper = false;
             int enabledCount = 0;
+            int teamCount = 0;
             for (Target t : targets) {
                 JSONObject o = t.toJson();
                 boolean ready;
+                boolean shareRoute = false;
                 String readiness;
                 switch (t.type) {
                     case Target.TYPE_NOTIFY:
@@ -100,6 +103,16 @@ public final class State {
                         ready = allowAccessibility;
                         readiness = ready ? "Helper on" : "Helper off";
                         break;
+                    case Target.TYPE_TEAM:
+                        boolean installed = Phone.packageInstalled(app, t.value);
+                        shareRoute = installed && Phone.hasShareTarget(app, t.value);
+                        ready = installed && (shareRoute || allowAccessibility);
+                        if (!installed) readiness = "App not installed";
+                        else if (shareRoute) readiness = "Installed · share route";
+                        else if (allowAccessibility) readiness = "Installed · helper typing";
+                        else readiness = "Installed · helper off";
+                        o.put("shareRoute", shareRoute);
+                        break;
                     case Target.TYPE_BROADCAST:
                     default:
                         ready = true;
@@ -110,15 +123,24 @@ public final class State {
                 o.put("readiness", readiness);
                 targetArray.put(o);
                 if (t.enabled) {
-                    enabledCount++;
-                    if (Target.TYPE_OPEN.equals(t.type) && !allowOverlay) needsOverlay = true;
-                    if (Target.TYPE_FREEBUFF.equals(t.type) && !allowAccessibility) needsHelper = true;
+                    if (Target.TYPE_TEAM.equals(t.type)) {
+                        teamCount++;
+                        if (Phone.packageInstalled(app, t.value) && !shareRoute && !allowAccessibility) {
+                            needsTeamHelper = true;
+                        }
+                    } else {
+                        enabledCount++;
+                        if (Target.TYPE_OPEN.equals(t.type) && !allowOverlay) needsOverlay = true;
+                        if (Target.TYPE_FREEBUFF.equals(t.type) && !allowAccessibility) needsHelper = true;
+                    }
                 }
             }
             root.put("targets", targetArray);
             root.put("enabledCount", enabledCount);
+            root.put("teamCount", teamCount);
             root.put("needsOverlay", needsOverlay);
             root.put("needsHelper", needsHelper);
+            root.put("needsTeamHelper", needsTeamHelper);
 
             String rawWake = Store.lastWake(app);
             if (rawWake != null) {
@@ -130,6 +152,17 @@ public final class State {
             } else {
                 root.put("lastWake", JSONObject.NULL);
             }
+
+            String rawTeamWake = Store.lastTeamWake(app);
+            if (rawTeamWake != null) {
+                try {
+                    root.put("lastTeamWake", new JSONObject(rawTeamWake));
+                } catch (JSONException e) {
+                    root.put("lastTeamWake", JSONObject.NULL);
+                }
+            } else {
+                root.put("lastTeamWake", JSONObject.NULL);
+            }
         } catch (JSONException e) {
             try {
                 root = new JSONObject();
@@ -138,7 +171,9 @@ public final class State {
                 root.put("detail", "Could not read the phone state.");
                 root.put("targets", new JSONArray());
                 root.put("enabledCount", 0);
+                root.put("teamCount", 0);
                 root.put("lastWake", JSONObject.NULL);
+                root.put("lastTeamWake", JSONObject.NULL);
             } catch (JSONException ignored) {
                 // JSONObject cannot fail on these simple puts.
             }
