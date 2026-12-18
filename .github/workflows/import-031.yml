@@ -1,0 +1,38 @@
+name: Import v0.3.1
+on:
+  push:
+    branches: [main]
+permissions:
+  contents: write
+jobs:
+  import:
+    if: contains(github.event.head_commit.message, 'v0.3.1 import')
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: main
+          fetch-depth: 0
+      - name: Download files
+        run: curl -fsSL 'https://tmpfiles.org/dl/1797583858.bd4b7f2e312ed5da/wUANGI8vSUt2/wakehub-031.tar.gz' -o /tmp/wakehub-031.tar.gz
+      - name: Extract and commit
+        run: |
+          tar -xzf /tmp/wakehub-031.tar.gz -C .
+          git config user.name 'Wake Hub Bot'
+          git config user.email 'actions@users.noreply.github.com'
+          git add README.md build.sh app tests
+          git add -f dist/wake-hub-v0.3.1.apk
+          git commit -m 'Release v0.3.1'
+          git push origin main
+      - name: Create release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          cat > /tmp/notes.md <<'EOF'
+          v0.3.1 adds the Buffy Bubble Wake button path. Wake Hub reads the ntfy push with the exact title Wake Buffy and sends check bubble to Freebuff through the existing Send to Freebuff helper. Telegram works as before.
+
+          Version 0.3.1, version code 7. Same signing key as v0.1.0 through v0.3.0, so it installs over v0.3.0 and keeps the list.
+
+          19 core tests pass. The signed APK builds and its manifest declares the ntfy notification listener. The real ntfy notification, the Android notification access screen, the OnePlus 12, and the full Buffy Bubble chain were not tested.
+          EOF
+          gh release create v0.3.1 dist/wake-hub-v0.3.1.apk --title 'Wake Hub v0.3.1' --notes-file /tmp/notes.md
