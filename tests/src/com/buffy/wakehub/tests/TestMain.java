@@ -3,6 +3,7 @@ package com.buffy.wakehub.tests;
 import com.buffy.wakehub.core.BotEngine;
 import com.buffy.wakehub.core.Command;
 import com.buffy.wakehub.core.FreebuffPlan;
+import com.buffy.wakehub.core.NtfyWakePlan;
 import com.buffy.wakehub.core.OpenPlan;
 import com.buffy.wakehub.core.Target;
 import com.buffy.wakehub.core.TeamPlan;
@@ -49,6 +50,7 @@ public final class TestMain {
         run("telegram preset package pick", TestMain::telegramPresetPick);
         run("freebuff words and send hints", TestMain::freebuffWords);
         run("freebuff preset and service declaration", TestMain::freebuffPresetAndService);
+        run("ntfy wake rules", TestMain::ntfyWakeRules);
         run("team plan queue rules", TestMain::teamPlanRules);
         run("team presets and selection", TestMain::teamPresetsAndSelection);
         run("wake queue client", TestMain::wakeQueueClientTest);
@@ -806,6 +808,49 @@ public final class TestMain {
         ok(queries.contains("com.xai.grok"), "Grok package query");
         // The permission must be outside the queries block.
         ok(x.indexOf("android.permission.QUERY_ALL_PACKAGES") < q, "permission is a uses-permission");
+
+        int svc = x.indexOf("<service");
+        ok(svc >= 0, "services declared");
+        ok(x.contains("android:name=\".NtfyWakeListener\""), "ntfy notification listener declared");
+        ok(x.contains("android.service.notification.NotificationListenerService"), "notification listener intent filter");
+        ok(x.contains("android.permission.BIND_NOTIFICATION_LISTENER_SERVICE"), "notification listener permission");
+        int n = x.indexOf("android:name=\".NtfyWakeListener\"");
+        int end = x.indexOf("</service>", n);
+        String block = x.substring(n, end);
+        ok(block.contains("android:exported=\"true\""), "listener exported for Android binding");
+    }
+
+    private static void ntfyWakeRules() {
+        eq(NtfyWakePlan.TOPIC, "bloodxcode-vault-9482", "Wake topic");
+        ok(NtfyWakePlan.isWakeNotification("io.heckel.ntfy", "Wake Buffy"), "exact Wake Buffy notification");
+        ok(NtfyWakePlan.isWakeNotification("io.heckel.ntfy", "  Wake   Buffy  "), "trimmed title and spacing");
+        ok(!NtfyWakePlan.isWakeNotification("io.heckel.ntfy", "Buffy is awake"), "other ntfy title ignored");
+        ok(!NtfyWakePlan.isWakeNotification("io.heckel.ntfy", "Test: You can set a title"), "test notification ignored");
+        ok(!NtfyWakePlan.isWakeNotification("com.freebuff.app", "Wake Buffy"), "other app ignored");
+        ok(!NtfyWakePlan.isWakeNotification("io.heckel.ntfy", ""), "empty title ignored");
+        ok(!NtfyWakePlan.isWakeNotification(null, "Wake Buffy"), "null package ignored");
+
+        Target fallback = NtfyWakePlan.pickBuffyTarget(new ArrayList<>());
+        eq(fallback.id, "freebuff-send", "built-in Buffy target used when list has none");
+        eq(fallback.type, Target.TYPE_FREEBUFF, "fallback is Send to Freebuff");
+        eq(fallback.value, FreebuffPlan.PACKAGE, "fallback package");
+
+        List<Target> list = new ArrayList<>();
+        list.add(new Target("phone-notification", "Phone notification", Target.TYPE_NOTIFY, "Wake", "", true));
+        list.add(new Target("freebuff-send", "Buffy", Target.TYPE_FREEBUFF, FreebuffPlan.PACKAGE, "", false));
+        list.add(new Target("other-buffy", "Buffy", Target.TYPE_FREEBUFF, FreebuffPlan.PACKAGE, "", true));
+        Target picked = NtfyWakePlan.pickBuffyTarget(list);
+        eq(picked.id, "freebuff-send", "built-in Buffy target preferred even when off for Wake all");
+
+        list.clear();
+        list.add(new Target("custom", "Freebuff custom", Target.TYPE_FREEBUFF, FreebuffPlan.PACKAGE, "", true));
+        eq(NtfyWakePlan.pickBuffyTarget(list).id, "custom", "enabled Freebuff target chosen when no Buffy preset");
+
+        list.clear();
+        list.add(new Target("custom-off", "Freebuff custom", Target.TYPE_FREEBUFF, FreebuffPlan.PACKAGE, "", false));
+        eq(NtfyWakePlan.pickBuffyTarget(list).id, "custom-off", "Freebuff target still used when off for Wake all");
+
+        eq(NtfyWakePlan.WAKE_TEXT, "check bubble", "Wake text");
     }
 
     private static void telegramTokenShape() {

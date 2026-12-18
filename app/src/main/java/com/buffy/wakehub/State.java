@@ -48,6 +48,7 @@ public final class State {
             boolean allowOverlay = Phone.overlayAllowed(app);
             boolean allowBattery = Phone.batteryIgnored(app);
             boolean allowAccessibility = Phone.accessibilityEnabled(app);
+            boolean allowNotificationAccess = Phone.notificationAccessEnabled(app);
 
             root.put("preview", false);
             root.put("version", versionName(app));
@@ -66,6 +67,7 @@ public final class State {
             permissions.put("overlay", allowOverlay);
             permissions.put("battery", allowBattery);
             permissions.put("accessibility", allowAccessibility);
+            permissions.put("notificationAccess", allowNotificationAccess);
             root.put("permissions", permissions);
 
             List<Target> targets = Store.targets(app);

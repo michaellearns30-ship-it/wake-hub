@@ -2,5 +2,6 @@
 <resources>
     <string name="app_name">Wake Hub</string>
     <string name="helper_label">Wake Hub AI helper</string>
+    <string name="ntfy_listener_label">Wake Hub ntfy wake</string>
     <string name="helper_description">Lets Wake Hub type a wake message into Freebuff or an AI chat app and tap Send. Wake Hub only reads those app screens when a wake asks it to send words.</string>
 </resources>

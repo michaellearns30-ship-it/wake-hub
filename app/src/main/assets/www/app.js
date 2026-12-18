@@ -189,7 +189,7 @@
         var installedApps = { gitsync: true, telegram: true, tasker: false };
         var pv = {
             preview: true,
-            version: '0.3.0',
+            version: '0.3.1',
             tokenSet: true,
             tokenHint: '••••7kQ2',
             botUsername: 'wake_hub_demo_bot',
@@ -199,7 +199,7 @@
             status: 'listening',
             detail: 'Linked. Send "wake all" any time.',
             lastPollAt: 0,
-            permissions: { notifications: true, overlay: true, battery: true, accessibility: true },
+            permissions: { notifications: true, overlay: true, battery: true, accessibility: true, notificationAccess: true },
             targets: [
                 { id: 'phone-notification', name: 'Phone notification', type: 'notify', value: 'Wake Hub is awake.', extra: '', enabled: true },
                 { id: 'gitsync-sync', name: 'GitSync sync', type: 'gitsync', value: '', extra: '', enabled: true },
@@ -221,12 +221,13 @@
             pv.serviceRunning = false;
             pv.status = 'no_token';
             pv.detail = 'Add your Telegram bot token to start.';
-            pv.permissions = { notifications: false, overlay: false, battery: false, accessibility: false };
+            pv.permissions = { notifications: false, overlay: false, battery: false, accessibility: false, notificationAccess: false };
         } else if (mode === 'reliability') {
             pv.targets[2].enabled = true;
             pv.permissions.overlay = false;
             pv.permissions.battery = false;
             pv.permissions.accessibility = false;
+            pv.permissions.notificationAccess = false;
         }
 
         function readyInstalled(pkg) {
@@ -560,6 +561,7 @@
 
     function sourceLabel(source) {
         if (source === 'telegram') return 'from Telegram';
+        if (source === 'ntfy') return 'from ntfy';
         if (source === 'button') return 'from the button';
         return source ? 'from ' + source : 'unknown source';
     }
@@ -915,6 +917,9 @@
         }
         if (s.needsHelper && !p.accessibility) {
             rows.push({ kind: 'accessibility', icon: ICONS.send, title: 'Turn on the Freebuff helper', text: 'Lets Wake Hub type your words into Freebuff and tap Send.' });
+        }
+        if (!p.notificationAccess) {
+            rows.push({ kind: 'ntfy', icon: ICONS.bell, title: 'Allow ntfy wakes', text: 'Lets the Buffy Bubble Wake button send "check bubble" to Freebuff.' });
         }
         if (!p.battery) {
             rows.push({ kind: 'battery', icon: ICONS.battery, title: 'Keep the listener awake', text: 'Stop Android from putting Wake Hub to sleep in the background.' });

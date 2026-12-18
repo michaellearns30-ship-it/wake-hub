@@ -156,6 +156,8 @@ public class MainActivity extends Activity {
                 }
             } else if ("accessibility".equals(kind)) {
                 openAccessibilitySettings();
+            } else if ("ntfy".equals(kind) || "notification_access".equals(kind)) {
+                openNotificationAccessSettings();
             }
         });
     }
@@ -207,6 +209,23 @@ public class MainActivity extends Activity {
         }
         try {
             startActivity(new Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS));
+        } catch (Exception e) {
+            openAppDetails();
+        }
+    }
+
+    private void openNotificationAccessSettings() {
+        try {
+            Intent direct = new Intent(Settings.ACTION_NOTIFICATION_LISTENER_DETAIL_SETTINGS);
+            direct.putExtra(Settings.EXTRA_NOTIFICATION_LISTENER_COMPONENT_NAME,
+                    new android.content.ComponentName(this, NtfyWakeListener.class));
+            startActivity(direct);
+            return;
+        } catch (Exception ignored) {
+            // Some phones do not have the per-service page. Open the main list.
+        }
+        try {
+            startActivity(new Intent(Settings.ACTION_NOTIFICATION_LISTENER_SETTINGS));
         } catch (Exception e) {
             openAppDetails();
         }

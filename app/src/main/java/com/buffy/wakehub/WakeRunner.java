@@ -14,6 +14,7 @@ import android.net.Uri;
 import android.os.Build;
 
 import com.buffy.wakehub.core.FreebuffPlan;
+import com.buffy.wakehub.core.NtfyWakePlan;
 import com.buffy.wakehub.core.OpenPlan;
 import com.buffy.wakehub.core.Target;
 import com.buffy.wakehub.core.TeamPlan;
@@ -37,6 +38,7 @@ import java.util.concurrent.Executors;
 public final class WakeRunner {
     public static final String SOURCE_BUTTON = "button";
     public static final String SOURCE_TELEGRAM = "telegram";
+    public static final String SOURCE_NTFY = "ntfy";
     public static final String CHANNEL_LISTENER = "listener";
     public static final String CHANNEL_WAKE = "wake_events";
     private static final int WAKE_NOTIFICATION_BASE = 4100;
@@ -81,6 +83,48 @@ public final class WakeRunner {
                 if (done != null) done.run();
             }
         });
+    }
+
+    /**
+     * Runs the Buffy Bubble Wake button path: sends "check bubble" to the
+     * Send to Freebuff target through the existing Freebuff helper. Safe from
+     * the notification listener thread.
+     */
+    public static void wakeBuffyAsync(Context c, String source) {
+        final Context app = c.getApplicationContext();
+        final String src = source == null || source.trim().isEmpty() ? SOURCE_NTFY : source;
+        POOL.execute(() -> wakeBuffyNowSync(app, src));
+    }
+
+    public static String wakeBuffyNowSync(Context c, String source) {
+        synchronized (LOCK) {
+            Context app = c.getApplicationContext();
+            long now = System.currentTimeMillis();
+            String time = formatTime(now);
+            String src = source == null || source.trim().isEmpty() ? SOURCE_NTFY : source;
+            Target target = NtfyWakePlan.pickBuffyTarget(Store.targets(app));
+            Result r = execute(app, target, NtfyWakePlan.WAKE_TEXT, src);
+            JSONArray results = new JSONArray();
+            results.put(r.toJson());
+            int okCount = r.ok ? 1 : 0;
+            String summary = "Woken " + okCount + " of 1 at " + time + ".";
+            String reply = summary + "\n" + (r.ok ? "✓ " : "✗ ") + target.name + " — " + r.message;
+            try {
+                JSONObject wake = new JSONObject();
+                wake.put("at", now);
+                wake.put("time", time);
+                wake.put("source", src);
+                wake.put("filter", "buffy");
+                wake.put("summary", summary);
+                wake.put("okCount", okCount);
+                wake.put("total", 1);
+                wake.put("results", results);
+                Store.setLastWake(app, wake.toString());
+            } catch (JSONException ignored) {
+                // The report text still goes back to the caller.
+            }
+            return reply;
+        }
     }
 
     public static void wakeTeamAsync(Context c, String source, Runnable done) {
@@ -191,6 +235,7 @@ public final class WakeRunner {
         }
         b.append("\nAI team on: ").append(teamOn.isEmpty() ? "none" : join(teamOn, ", ")).append('.');
         b.append("\nFreebuff helper: ").append(Phone.accessibilityEnabled(app) ? "on." : "off.");
+        b.append("\nNtfy wake listener: ").append(Phone.notificationAccessEnabled(app) ? "on." : "off.");
         String rawTeam = Store.lastTeamWake(app);
         if (rawTeam != null) {
             try {
@@ -915,6 +960,7 @@ public final class WakeRunner {
 
     private static String sourceLabel(String source) {
         if (SOURCE_TELEGRAM.equals(source)) return "from Telegram";
+        if (SOURCE_NTFY.equals(source)) return "from ntfy";
         if (SOURCE_BUTTON.equals(source)) return "from the button";
         return source == null || source.isEmpty() ? "unknown source" : source;
     }

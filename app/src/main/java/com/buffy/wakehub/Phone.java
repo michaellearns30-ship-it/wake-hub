@@ -65,6 +65,26 @@ public final class Phone {
         return false;
     }
 
+    /** True when Android allows Wake Hub to read notifications from ntfy. */
+    public static boolean notificationAccessEnabled(Context c) {
+        if (NtfyWakeListener.isConnected()) return true;
+        try {
+            String list = Settings.Secure.getString(c.getContentResolver(),
+                    "enabled_notification_listeners");
+            if (list == null || list.isEmpty()) return false;
+            String full = new ComponentName(c, NtfyWakeListener.class).flattenToString();
+            String shortName = c.getPackageName() + "/."
+                    + NtfyWakeListener.class.getSimpleName();
+            for (String item : list.split(":")) {
+                String s = item.trim();
+                if (s.equalsIgnoreCase(full) || s.equalsIgnoreCase(shortName)) return true;
+            }
+        } catch (Exception ignored) {
+            // The phone did not share the notification access setting.
+        }
+        return false;
+    }
+
     public static boolean packageInstalled(Context c, String pkg) {
         if (pkg == null || pkg.trim().isEmpty()) return false;
         try {

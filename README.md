@@ -1,18 +1,21 @@
 # Wake Hub
 
-One Telegram text wakes a list of apps and tools on one Android phone.
+One Telegram text or the Buffy Bubble Wake button wakes a list of apps and tools on one Android phone.
 
 Wake Hub is one small Android app. It talks to your own Telegram bot, keeps the list on the phone, and runs the list when you text `wake all`. There is no server of ours, no subscription, no root, and no new account.
 
-**Download:** [wake-hub-v0.3.0.apk](https://github.com/michaellearns30-ship-it/wake-hub/releases/download/v0.3.0/wake-hub-v0.3.0.apk)
+**Download:** [wake-hub-v0.3.1.apk](https://github.com/michaellearns30-ship-it/wake-hub/releases/download/v0.3.1/wake-hub-v0.3.1.apk)
 
-v0.3.0 adds a **team wake** for the other AI helpers. Wake Hub reads a small shared queue in Supabase, gives each AI its own short message, and wakes the apps one at a time. It tries Android's share intent first, so most apps get the words without any typing. If an app has no share-to-chat route, the Wake Hub helper types the words and taps Send, then presses Home. It stops at the first app that fails and says which app failed. Version name 0.3.0, version code 6. It uses the same signing key as v0.1.0 through v0.2.0, so it installs over v0.2.0 and keeps your list.
+v0.3.1 adds the **Buffy Bubble Wake button** path. When Buffy Bubble sends the ntfy push with title `Wake Buffy` on topic `bloodxcode-vault-9482`, Wake Hub reads it with Android notification access and sends `check bubble` to Freebuff through the existing **Send to Freebuff** action. Telegram works as before. Version name 0.3.1, version code 7. It uses the same signing key as v0.1.0 through v0.3.0, so it installs over v0.3.0 and keeps your list.
+
+v0.3.0 added a **team wake** for the other AI helpers. Wake Hub reads a small shared queue in Supabase, gives each AI its own short message, and wakes the apps one at a time. It tries Android's share intent first, so most apps get the words without any typing. If an app has no share-to-chat route, the Wake Hub helper types the words and taps Send, then presses Home. It stops at the first app that fails and says which app failed. Version name 0.3.0, version code 6. It uses the same signing key as v0.1.0 through v0.2.0, so it installs over v0.2.0 and keeps your list.
 
 ## What it does
 
 - Shows a notification.
 - Opens an app, with an optional deep link.
 - Sends wake words to Freebuff and taps Send.
+- Reads the ntfy `Wake Buffy` push from Buffy Bubble and sends `check bubble` to Freebuff.
 - Sends a sync request to GitSync.
 - Runs a Tasker task.
 - Sends an Android broadcast for another automation tool.
@@ -32,6 +35,7 @@ The list is edited on the phone. The app has one screen and one settings sheet.
 - An Android phone. Built and tested for Android 15, which the OnePlus 12 uses.
 - Telegram on the phone.
 - Freebuff on the phone, for the **Send to Freebuff** target.
+- Optional: ntfy on the phone, for the Buffy Bubble Wake button.
 - Optional: Gemini, Meta AI (Muse), ChatGPT, Claude, and Grok, for the AI team.
 - Optional: GitSync and Tasker, if you want those targets.
 
@@ -58,7 +62,7 @@ The first `wake all` links that chat to the phone. After that, other chats are i
 
 ## Set up Freebuff (one time)
 
-1. Install v0.3.0 over v0.2.0. Your list stays.
+1. Install v0.3.1 over v0.3.0. Your list stays.
 2. Open Wake Hub and tap **+ Add** (or tap the built-in **Buffy** target and switch it on).
 3. Set **Name** to `Buffy`, **What it does** to **Send to Freebuff**, and leave **App package name** as `com.freebuff.app`. **Default words** are optional. Switch on **On for Wake all**, then tap **Save**.
 4. Tap **Buffy** in the list to open the editor. If the helper is off, tap **Turn on helper**. This opens Android's Accessibility settings.
@@ -67,6 +71,27 @@ The first `wake all` links that chat to the phone. After that, other chats are i
 7. Go back to Wake Hub. The target line should say **Helper on**. You can also send `status` to your bot; the reply includes `Freebuff helper: on.`
 
 The exact menu words can differ on OxygenOS. Look for **Accessibility**, **Downloaded apps**, and **Allow restricted settings**.
+
+## Set up the Buffy Bubble Wake button (one time)
+
+1. Install v0.3.1 over v0.3.0. Your list and helper stay.
+2. In Wake Hub, find **Allow ntfy wakes** and tap **Allow**. If the row is not there, open Android **Settings > Apps > Special app access > Notification access** (some phones say **Device & app notifications**).
+3. Find **Wake Hub** and turn on **Wake Hub ntfy wake** or **Allow notification access**. Confirm the Android warning.
+4. Go back to Wake Hub. Keep notification access on. The row disappears when access is on.
+5. Keep ntfy subscribed to topic `bloodxcode-vault-9482` with notifications on. No Tasker setup is needed.
+6. Tap **Wake** in Buffy Bubble. Buffy Bubble saves `check bubble`, publishes the ntfy push with title `Wake Buffy`, and Wake Hub opens Freebuff, types `check bubble`, and taps Send. The last wake report shows `✓ Buffy — Sent to Freebuff: check bubble` and says **from ntfy**.
+
+The menu words can differ on OxygenOS. Look for **Notification access** and **Wake Hub ntfy wake**. If the **Allow ntfy wakes** button opens the full list, tap the three-dot menu and choose **Allow notification access** if your phone shows it.
+
+How the ntfy listener works:
+
+- It listens only for notifications from the ntfy package `io.heckel.ntfy` with the exact title `Wake Buffy`.
+- Other ntfy notifications on that topic or any other topic are ignored.
+- ntfy Android does not put the topic name in the notification when a message has a title, so Wake Hub uses the exact title `Wake Buffy`. The topic is fixed by Buffy Bubble.
+- The listener needs no ntfy password, token, or server setting. It reads the notification on the phone.
+- The Telegram listener keeps running. Notification access does not replace the Telegram bot token.
+- If notification access is off, the Wake button does nothing in Wake Hub. Telegram and **Wake all** still work.
+- The wake runs the existing **Send to Freebuff** action. If no Send to Freebuff target is in the list, Wake Hub uses the built-in **Buffy** target for `com.freebuff.app`.
 
 ## Set up the AI team (one time)
 
@@ -221,6 +246,7 @@ Do these once after you connect Telegram:
 
 - **Notifications:** allow them. The wake notification and the listener notice need this.
 - **Display over other apps:** allow it. On some phones Android needs it to open an app while Wake Hub is in the background. The **Check** button shows whether it is on. If Wake Hub cannot open an app from Telegram and this setting is off, the reply gives the reason and adds `Also allow "Display over other apps" for Wake Hub.`
+- **Notification access:** allow **Wake Hub ntfy wake** so the Buffy Bubble Wake button can send `check bubble` to Freebuff. See **Set up the Buffy Bubble Wake button** above.
 - **Wake Hub AI helper (Accessibility):** turn on **Wake Hub AI helper** in Android's Accessibility settings. See **Set up Freebuff** above. Android 13 and later may ask you to allow restricted settings for a sideloaded app first.
 - **Battery:** set Wake Hub to unrestricted. On OxygenOS, open **Settings > Apps > Wake Hub > Battery** and allow background activity. If your version has **Auto-launch**, turn it on too.
 
@@ -236,7 +262,9 @@ The app shows an **Allow** (or **Turn on helper**) button for each setting it st
 
 ## What is tested
 
-- 18 core tests pass: command parsing (including `wake team` and `team status`), target checks, list JSON, target selection, chat linking, token shape, Telegram client against a fake server, Telegram error handling, open-app launch order, open-app error text, open-app Check lines, Telegram preset package pick, Freebuff word choice and send-label matching, Freebuff preset and service declaration, team queue rules, team presets and selection, the wake queue client against a fake Supabase server, and manifest app visibility.
+- 19 core tests pass: command parsing (including `wake team` and `team status`), target checks, list JSON, target selection, chat linking, token shape, Telegram client against a fake server, Telegram error handling, open-app launch order, open-app error text, open-app Check lines, Telegram preset package pick, Freebuff word choice and send-label matching, Freebuff preset and service declaration, ntfy wake rules, team queue rules, team presets and selection, the wake queue client against a fake Supabase server, and manifest app visibility.
+- The ntfy rules are tested: only package `io.heckel.ntfy` with the exact title `Wake Buffy` wakes; other ntfy titles, other apps, and empty titles are ignored; the built-in Buffy target wins, then another enabled Freebuff target, then any Freebuff target, then the built-in fallback; the wake text is `check bubble`.
+- The manifest tests check the `NtfyWakeListener` declaration, its notification listener intent filter, the `BIND_NOTIFICATION_LISTENER_SERVICE` permission, and `android:exported="true"`.
 - Team queue rules are tested: a message with `to` goes only to that AI, `Meta AI (Muse)` matches Muse, a dedicated queue without `to` works, `workshop` and `glade` are joined into one short message, done and failed messages are not picked again, and the status update keeps a message added by another writer.
 - The wake queue client is tested against a fake HTTP server: it reads the row, sends the publishable key, saves done and failed status, keeps a new message added between reads, returns a clear error for a bad key, and returns a clear error when the row is missing.
 - Manifest tests check `QUERY_ALL_PACKAGES`, the `<queries>` block, the five AI package names, and the helper package limit.
@@ -245,10 +273,13 @@ The app shows an **Allow** (or **Turn on helper**) button for each setting it st
 - On the same emulator, a pending Claude message with Claude not installed stopped the team wake at Claude. The report showed `failed at Claude` and `No share-to-chat route for com.anthropic.claude. Could not open. Package not visible: Wake Hub cannot see com.anthropic.claude.` The queue message changed to `failed`.
 - On the same emulator, **Wake all** still sent the Buffy default words to the test Freebuff app (`SENT:check the school email`).
 - The v0.3.0 APK is signed with the same key as v0.1.0 through v0.2.0, and `apksigner verify` passes with the same certificate SHA-256.
+- The v0.3.1 APK builds, `apksigner verify` passes with the same certificate SHA-256, and the packaged manifest contains `NtfyWakeListener` with the notification listener intent filter and permission.
 
 ## What is not tested
 
-- A real OnePlus 12. All device tests used an Android 15 emulator.
+- The v0.3.1 ntfy listener on an emulator or a real phone. The notification rules, manifest, and signed build are checked. The real ntfy notification and the Android notification access screen are not.
+- The full Buffy Bubble Wake button chain on a real phone.
+- A real OnePlus 12. All v0.3.0 device tests used an Android 15 emulator.
 - The real Gemini, Meta AI (Muse), ChatGPT, Claude, and Grok apps. The emulator used small test apps. The real apps may have different share targets, different text boxes, or an extra screen before the message box.
 - The real share-to-chat screens. The test ChatGPT app logged the shared text, but it did not show a real chat composer.
 - A real Telegram text for `wake team` or `team status`. The command parsing and routing are covered by unit tests only.
@@ -269,7 +300,7 @@ export ANDROID_HOME=/path/to/android-sdk
 bash build.sh
 ```
 
-The script writes `dist/wake-hub-v0.3.0.apk`. Without signing files it writes an unsigned APK for a compile check. The signing key and passwords are kept in a private repo, not in this one. `signing/` is ignored.
+The script writes `dist/wake-hub-v0.3.1.apk`. Without signing files it writes an unsigned APK for a compile check. The signing key and passwords are kept in a private repo, not in this one. `signing/` is ignored.
 
 Run the core tests:
 
